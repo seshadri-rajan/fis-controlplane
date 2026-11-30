@@ -57,7 +57,6 @@ function authenticate(request: Request, roles?: string[]): Session {
 const WRITE_ROLES = ["EDITOR", "ADMIN"];
 const CALENDAR_NAME = /^[A-Za-z0-9]{1,70}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-const API_DATE = /^(\d{2})-(\d{2})-(\d{4})$/;
 
 const INACTIVE_MESSAGE = "This calendar is inactive. Activate it before changing its dates";
 
@@ -88,6 +87,25 @@ const activation = (action: "activate" | "deactivate", active: boolean) =>
 
 // The spec's server root is /v1. Login is stateless: the spec has no /me or /logout.
 export const handlers = [
+  // The Control Plane repository is currently empty in both local and mock modes.
+  http.get("/v1/dags", ({ request }) => {
+    const session = authenticate(request);
+    if ("failure" in session) return session.failure;
+    return HttpResponse.json({
+      items: [],
+      total_count: { total_records: 0, failed: 0, in_progress: 0, paused: 0, inactive: 0 },
+    });
+  }),
+  http.get("/v1/:source/dags/:dagId", ({ request }) => {
+    const session = authenticate(request);
+    if ("failure" in session) return session.failure;
+    return error(404, "NOT_FOUND", "DAG not found in the specified source.");
+  }),
+  http.get("/v1/:source/dags/:dagId/tasks/:taskId", ({ request }) => {
+    const session = authenticate(request);
+    if ("failure" in session) return session.failure;
+    return error(404, "NOT_FOUND", "Task not found in the specified source and DAG.");
+  }),
   // Not in the spec: proposed run history for the home dashboard (API-029).
   http.get("/v1/run-history", ({ request }) => {
     const session = authenticate(request);
@@ -212,12 +230,9 @@ export const handlers = [
     if (body.status !== "ACTIVE") {
       return error(400, "BAD_REQUEST", "Use the deactivate endpoint to change calendar status");
     }
-    const dates = body.dates.map((date) => {
-      const match = API_DATE.exec(date);
-      return match ? `${match[3]}-${match[2]}-${match[1]}` : "";
-    });
+    const dates = body.dates;
     if (dates.some((date) => !ISO_DATE.test(date)) || new Set(dates).size !== dates.length) {
-      return error(400, "BAD_REQUEST", "dates must be unique DD-MM-YYYY values");
+      return error(400, "BAD_REQUEST", "dates must be unique YYYY-MM-DD values");
     }
 
     // Proposed rule (API-027): history is read-only, so no date before today may be added or removed.
@@ -235,7 +250,6 @@ export const handlers = [
       return error(400, "BAD_REQUEST", `Dates before ${today} cannot be changed (${changedPast[0]}${more})`);
     }
 
-    // Keep the mock's UI-facing dates in ISO form after validating the API's wire format.
     const { calendarName, migrated, uploaded, active, createdBy, createdAt } = current;
     const updated: Calendar = {
       calendarName,

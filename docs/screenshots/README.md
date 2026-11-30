@@ -34,7 +34,8 @@ behaviour the requirement describes, and it only applies to sparse calendars.
 ## Reproducing
 
 ```powershell
-$env:CALENDAR_DB_URL = "sqlite+aiosqlite:///./demo.db"
+$env:CALENDAR_DB_BACKEND = "sqlite"
+$env:CALENDAR_DB_NAME = "./demo.db"
 $env:CALENDAR_SESSION_COOKIE_SECURE = "false"
 
 .\.venv\Scripts\python.exe -m calendar_service.jobs.bootstrap --admin-user demo.admin --admin-email demo@example.invalid --holiday-calendar US --region US

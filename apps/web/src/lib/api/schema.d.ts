@@ -175,46 +175,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/run-history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Run History
-         * @description Return the latest demo record for each DAG and task.
-         */
-        get: operations["list_run_history_v1_run_history_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/run-history/demo": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Demo Run History
-         * @description Return all generated demo records, including older and duplicate runs.
-         */
-        get: operations["get_demo_run_history_v1_run_history_demo_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/health": {
         parameters: {
             query?: never;
@@ -297,30 +257,6 @@ export interface components {
             message: string;
             /** Details */
             details?: components["schemas"]["ValidationErrorDetail"][] | null;
-        };
-        /** RunHistoryRecord */
-        RunHistoryRecord: {
-            /** Source */
-            source: string;
-            /**
-             * Type
-             * @enum {string}
-             */
-            type: "DAG" | "Task";
-            /** State */
-            state: string;
-            /** Dag Id */
-            dag_id: string;
-            /** Task Id */
-            task_id?: string | null;
-            /** Start Date */
-            start_date?: string | null;
-            /** End Date */
-            end_date?: string | null;
-            /** Elapsed Time */
-            elapsed_time?: string | null;
-            /** Business Date */
-            business_date?: string | null;
         };
         /** UpdateCalendar */
         UpdateCalendar: {
@@ -1207,46 +1143,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    list_run_history_v1_run_history_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunHistoryRecord"][];
-                };
-            };
-        };
-    };
-    get_demo_run_history_v1_run_history_demo_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunHistoryRecord"][];
                 };
             };
         };

@@ -1,20 +1,16 @@
 import { useState, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
+
+import { getDagMetadata, getTaskMetadata } from "../../lib/api/metadata";
+import { taskStatus, toDagRun, toTask } from "./adapters";
 
 import type {
     Dag,
     DagStatus,
     DagRun,
-    Task,
-    TaskDetails
+    Task
 } from "./types";
 
-import {
-    taskData,
-    runHistoryData,
-    runTaskHistoryData,
-    taskDetailsData,
-    dagDependencyData
-} from "./data";
 import DependencyTable from "./DependencyTable";
 import RunHistoryTasks from "./RunHistoryTasks";
 
@@ -41,7 +37,6 @@ interface ColumnFilters {
     businessUnit: string;
     startTime: string;
     duration: string;
-    criticality: string;
 }
 
 const initialFilters: ColumnFilters = {
@@ -51,8 +46,7 @@ const initialFilters: ColumnFilters = {
     taskStatus: "",
     businessUnit: "",
     startTime: "",
-    duration: "",
-    criticality: ""
+    duration: ""
 };
 
 // ==========================================
@@ -64,7 +58,9 @@ const statusColors: Record<DagStatus, string> = {
     Failed: "bg-red-500",
     "In Progress": "bg-blue-500",
     Paused: "bg-amber-500",
-    Inactive: "bg-slate-400"
+    Inactive: "bg-slate-400",
+    Unknown: "bg-slate-400",
+    "": ""
 };
 
 // ==========================================
@@ -100,13 +96,13 @@ function SummaryCards({ data }: { data: Dag[] }) {
         },
         {
             label: "Paused",
-            count: data.filter(x => x.status === "Paused").length,
+            count: "—",
             color: "text-amber-700",
             border: "border-amber-200"
         },
         {
             label: "Inactive",
-            count: data.filter(x => x.status === "Inactive").length,
+            count: "—",
             color: "text-slate-700",
             border: "border-slate-200"
         }
@@ -201,9 +197,11 @@ function TaskTable({
                                     <button
                                         type="button"
                                         onClick={() => onTaskClick(task)}
-                                        className="text-indigo-600 hover:text-indigo-800 hover:underline font-semibold"
+                                        disabled={task.mapIndex !== undefined && task.mapIndex >= 0}
+                                        title={task.mapIndex !== undefined && task.mapIndex >= 0 ? "The API cannot select a mapped task instance." : undefined}
+                                        className="text-indigo-600 hover:text-indigo-800 hover:underline font-semibold disabled:opacity-50"
                                     >
-                                        {task.name}
+                                        {task.name}{task.mapIndex !== undefined && task.mapIndex >= 0 ? ` [${task.mapIndex}]` : ""}
                                     </button>
 
                                 </td>
@@ -222,15 +220,15 @@ function TaskTable({
                                 </td>
 
                                 <td className="px-3 py-3 text-sm whitespace-nowrap">
-                                    {task.startTime}
+                                    {task.startTime || "N/A"}
                                 </td>
 
                                 <td className="px-3 py-3 text-sm whitespace-nowrap">
-                                    {task.endTime}
+                                    {task.endTime || "N/A"}
                                 </td>
 
                                 <td className="px-3 py-3 text-sm whitespace-nowrap">
-                                    {task.duration}
+                                    {task.duration || "N/A"}
                                 </td>
 
                             </tr>
@@ -268,7 +266,7 @@ function DagDrawer({
 }: {
     dag: Dag;
     onClose: () => void;
-    onOpenHistoricalTasks: (run: DagRun) => void;
+    onOpenHistoricalTasks: (run: DagRun, tasks: Task[]) => void;
     onOpenTaskPopup: (dag: Dag, task: Task) => void;
     activeTab: "overview" | "tasks" | "history" | "dependency";
     setActiveTab: (
@@ -276,23 +274,30 @@ function DagDrawer({
     ) => void;
 }) {
 
-    const tasks = taskData[dag.id] || [];
-    const history = runHistoryData[dag.id] || [];
+    const query = useQuery({
+        queryKey: ["metadata", "dag", dag.source, dag.name],
+        queryFn: ({ signal }) => getDagMetadata(dag.source, dag.name, signal),
+        retry: false,
+        gcTime: 0,
+    });
+    const metadata = query.data;
+    const tasks = metadata?.tasks?.items.map(toTask) ?? [];
+    const history = metadata?.history?.map((run, index) => toDagRun(run, dag, index)) ?? [];
 
     const details = [
         ["DAG Name", dag.name],
         ["Business Unit", dag.businessUnit],
-        ["Owner", dag.owner],
-        ["Bundle Name", dag.startedBy],
+        ["Source", dag.source],
+        ["Bundle Name", metadata?.metadata.bundel_name ?? ""],
         ["Run ID", dag.runId],
         ["Start Time", dag.date],
         ["End Time", dag.endTime],
         ["Duration", dag.duration]
     ];
 
-    const dependencies = dagDependencyData[String(dag.id)] || {
-        upstream: [],
-        downstream: []
+    const dependencies = {
+        upstream: metadata?.upstream ?? [],
+        downstream: metadata?.downstream ?? []
     };
 
     const tabs = [
@@ -332,9 +337,11 @@ function DagDrawer({
                         DAG Name: {dag.name}
                     </p>
 
-                    <span className="text-xs font-semibold px-2 py-1 rounded-full bg-slate-100 whitespace-nowrap">
-                        {dag.status}
-                    </span>
+                    {dag.status && (
+                        <span className="text-xs font-semibold px-2 py-1 rounded-full bg-slate-100 whitespace-nowrap">
+                            {dag.status}
+                        </span>
+                    )}
 
                 </div>
 
@@ -365,6 +372,10 @@ function DagDrawer({
             {/* TAB CONTENT */}
 
             <div className="flex-1 min-h-0 overflow-y-auto p-4">
+                {query.isLoading && <p role="status">Loading DAG details…</p>}
+                {query.isError && <p role="alert" className="text-sm text-red-700">{query.error.message}</p>}
+                {metadata && (
+                <>
 
                 {/* OVERVIEW */}
 
@@ -421,7 +432,15 @@ function DagDrawer({
 
                         </div>
 
-                        <TaskTable tasks={tasks} onTaskClick={(task) => onOpenTaskPopup(dag, task)} />
+                        {metadata.tasks ? (
+                            <TaskTable
+                                tasks={tasks}
+                                onTaskClick={(task) => onOpenTaskPopup({ ...dag, runId: metadata.tasks?.dag_run_id ?? "" }, task)}
+                            />
+                        ) : <p className="text-sm text-slate-500">Task list was not supplied by the API.</p>}
+                        {metadata.tasks && metadata.tasks.pagination.total_items > tasks.length && (
+                            <p className="mt-2 text-xs text-amber-700">Only the returned task page is shown.</p>
+                        )}
 
                     </div>
 
@@ -445,6 +464,7 @@ function DagDrawer({
 
                         </div>
 
+                        {!metadata.history ? <p className="text-sm text-slate-500">DAG history was not supplied by the API.</p> : (
                         <div className="overflow-x-auto border border-slate-200 rounded-lg">
 
                             <table className="w-full min-w-[650px] text-left">
@@ -507,8 +527,10 @@ function DagDrawer({
 
                                                 <button
                                                     type="button"
-                                                    onClick={() => onOpenHistoricalTasks(run)}
-                                                    className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 underline whitespace-nowrap"
+                                                    onClick={() => onOpenHistoricalTasks(run, tasks)}
+                                                    disabled={metadata.tasks?.dag_run_id !== run.runId}
+                                                    title={metadata.tasks?.dag_run_id !== run.runId ? "Task details are only available for the run returned with this DAG." : undefined}
+                                                    className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 underline whitespace-nowrap disabled:opacity-40"
                                                 >
                                                     View Tasks
                                                 </button>
@@ -535,6 +557,7 @@ function DagDrawer({
                             </table>
 
                         </div>
+                        )}
 
                     </div>
 
@@ -549,8 +572,8 @@ function DagDrawer({
                     />
                 )}
 
-
-
+                </>
+                )}
             </div>
 
         </aside>
@@ -564,14 +587,12 @@ function DagDrawer({
 function TaskDrawer({
     dag,
     task,
-    taskDetails,
     onClose,
     activeTab,
     setActiveTab
 }: {
     dag: Dag;
     task: Task;
-    taskDetails: TaskDetails;
     onClose: () => void;
     activeTab: "overview" | "history" | "dependency";
     setActiveTab: (
@@ -579,25 +600,32 @@ function TaskDrawer({
     ) => void;
 }) {
 
-    const history = runTaskHistoryData[dag.id] || [];
-    const dependencies = dagDependencyData[String(dag.id)] || {
-        upstream: [],
-        downstream: []
+    const query = useQuery({
+        queryKey: ["metadata", "task", dag.source, dag.name, task.name],
+        queryFn: ({ signal }) => getTaskMetadata(dag.source, dag.name, task.name, signal),
+        retry: false,
+        gcTime: 0,
+    });
+    const details = query.data;
+    const history = details?.history ?? [];
+    const dependencies = {
+        upstream: details?.upstream ?? [],
+        downstream: details?.downstream ?? []
     };
 
 
     const taskdInfoDtails = [
-        ["Owner", taskDetails.owner],
-        ["Description", taskDetails.description],
-        ["Category", taskDetails.category],
-        ["Command", taskDetails.command],
-        ["Profile", taskDetails.profile],
-        ["Host Name", taskDetails.hostname],
-        ["Maximum Run Time (Minutes)", taskDetails.runTime],
-        ["Critical Path", taskDetails.citicalPath],
-        ["SLO", taskDetails.slo],
-        ["Severity", taskDetails.severity],
-        ["Support Group", taskDetails.supportGroup]
+        ["Owner", details?.configuration.owner],
+        ["Description", details?.configuration.description],
+        ["Category", details?.configuration.category],
+        ["Command", details?.configuration.command],
+        ["Profile", details?.configuration.profile],
+        ["Host Name", details?.configuration.hostname],
+        ["Maximum Run Time (Minutes)", details?.configuration.runTime],
+        ["Critical Path", details?.configuration.citicalPath],
+        ["SLO", details?.configuration.slo],
+        ["Severity", details?.configuration.severity],
+        ["Support Group", details?.configuration.supportGroup]
     ];
 
     const tabs = [
@@ -637,7 +665,7 @@ function TaskDrawer({
                     </p>
 
                     <span className="text-xs font-semibold px-2 py-1 rounded-full bg-slate-100 whitespace-nowrap">
-                        {task.dagTaskStatus}
+                        {details ? taskStatus(details.task_status) : task.dagTaskStatus}
                     </span>
 
                 </div>
@@ -669,6 +697,10 @@ function TaskDrawer({
             {/* TAB CONTENT */}
 
             <div className="flex-1 min-h-0 overflow-y-auto p-4">
+                {query.isLoading && <p role="status">Loading task details…</p>}
+                {query.isError && <p role="alert" className="text-sm text-red-700">{query.error.message}</p>}
+                {details && (
+                <>
 
                 {/* OVERVIEW */}
 
@@ -694,7 +726,7 @@ function TaskDrawer({
                                     </p>
 
                                     <p className="text-sm font-bold text-slate-800 break-words">
-                                        {value || "N/A"}
+                                        {value ?? "N/A"}
                                     </p>
 
                                 </div>
@@ -734,7 +766,7 @@ function TaskDrawer({
                                     <tr>
                                         {[
                                             "Status",
-                                            "Task ID",
+                                            "Run ID",
                                             "Start Time",
                                             "Duration"
                                         ].map(heading => (
@@ -755,32 +787,32 @@ function TaskDrawer({
 
                                     {history.length > 0 ? history.map(run => (
 
-                                        <tr key={run.runId}>
+                                        <tr key={run.run_id}>
 
                                             <td className="px-3 py-3 text-xs font-semibold">
 
                                                 <span className={
-                                                    run.status === "Success"
+                                                    run.state === "success"
                                                         ? "text-green-700"
-                                                        : run.status === "Failed"
+                                                        : run.state === "failed"
                                                             ? "text-red-700"
                                                             : "text-blue-700"
                                                 }>
-                                                    {run.status}
+                                                    {taskStatus(run.state)}
                                                 </span>
 
                                             </td>
 
                                             <td className="px-3 py-3 text-xs whitespace-nowrap">
-                                                {run.taskId}
+                                                {run.run_id}
                                             </td>
 
                                             <td className="px-3 py-3 text-xs whitespace-nowrap">
-                                                {run.date}
+                                                {run.start_date ?? "N/A"}
                                             </td>
 
                                             <td className="px-3 py-3 text-xs whitespace-nowrap">
-                                                {run.duration}
+                                                {run.elapsed_time ?? "N/A"}
                                             </td>
 
                                         </tr>
@@ -818,6 +850,8 @@ function TaskDrawer({
 
                 )}
 
+                </>
+                )}
             </div>
 
         </aside>
@@ -882,7 +916,7 @@ export default function ResultsPanel({
     // ==========================================
 
     const [selectedHistoricalRun, setSelectedHistoricalRun] =
-        useState<DagRun | null>(null);
+        useState<{ run: DagRun; tasks: Task[] } | null>(null);
 
     // ==========================================
     // DRAWER TAB STATE
@@ -899,13 +933,11 @@ export default function ResultsPanel({
     const [selectedTask, setSelectedTask] = useState<{
         dag: Dag;
         task: Task;
-        taskDetails: TaskDetails;
     } | null>(null);
 
     const [popupTask, setPopupTask] = useState<{
         dag: Dag;
         task: Task;
-        taskDetails: TaskDetails;
     } | null>(null);
 
     const [popupTaskTab, setPopupTaskTab] = useState<
@@ -992,16 +1024,9 @@ export default function ResultsPanel({
                 filters.duration.toLowerCase()
             );
 
-        const matchesCriticality =
-            !filters.criticality ||
-            String(item.criticality ?? "")
-                .toLowerCase()
-                .includes(filters.criticality.toLowerCase());
-
         return (
             matchesStatus &&
             matchesDagName &&
-            matchesCriticality &&
             matchesTaskName &&
             matchesTaskStatus &&
             matchesBusinessUnit &&
@@ -1080,29 +1105,8 @@ export default function ResultsPanel({
     // ==========================================
 
     const handleOpenTaskPopup = (dag: Dag, task: Task) => {
-
-        const details =
-            taskDetailsData[task.name] || {
-                task_id: String(task.id),
-                owner: "N/A",
-                description: "No description available",
-                category: "N/A",
-                command: "No command available",
-                profile: "No profile available",
-                hostname: "No hostname available",
-                runTime: "N/A",
-                citicalPath: "N/A",
-                slo: "N/A",
-                severity: "N/A",
-                supportGroup: "N/A"
-            };
-
-        setPopupTask({
-            dag,
-            task,
-            taskDetails: details
-        });
-
+        setPopupTask({ dag, task });
+        setPopupTaskTab("overview");
     };
 
     // ==========================================
@@ -1111,38 +1115,10 @@ export default function ResultsPanel({
 
     const handleSelectTask = (
         dag: Dag,
-        task: Task | null
+        task: Task
     ) => {
-
-
-        const selected = task || {
-            id: 1,
-            name: `${dag.name}_Task_1`,
-            status: dag.status,
-            startTime: dag.date,
-            endTime: dag.endTime,
-            duration: dag.duration
-        } as Task;
-
-        console.log("Selected DAG:", dag);
-        console.log("Selected Task:", task);
-        console.log("Selected Task:", selected.name);
-        const details =
-            taskDetailsData[selected.name] || {
-                task_id: String(selected.id),
-                command: "No command available",
-                profile: "No profile available",
-                hostname: "No hostname available",
-                task_type: "No task type available"
-            };
-
         onCloseDrawer();
-
-        setSelectedTask({
-            dag,
-            task: selected,
-            taskDetails: details
-        });
+        setSelectedTask({ dag, task });
 
         setActiveDrawerTab("overview");
 
@@ -1216,7 +1192,8 @@ export default function ResultsPanel({
             <div className="mt-6">
 
                 <RunHistoryTasks
-                    run={selectedHistoricalRun}
+                    run={selectedHistoricalRun.run}
+                    tasks={selectedHistoricalRun.tasks}
                     onBack={() => {
 
                         setSelectedHistoricalRun(null);
@@ -1274,7 +1251,6 @@ export default function ResultsPanel({
                                     {[
                                         { label: "DAG STATUS", key: "status" },
                                         { label: "DAG NAME", key: "name" },
-                                        { label: "Criticality", key: "criticality" },
                                         { label: "TASK NAME", key: "dagTaskName" },
                                         { label: "TASK STATUS", key: "dagTaskStatus" },
                                         { label: "BUSINESS UNIT", key: "businessUnit" },
@@ -1350,12 +1326,8 @@ export default function ResultsPanel({
                                                 In Progress
                                             </option>
 
-                                            <option value="Paused">
-                                                Paused
-                                            </option>
-
-                                            <option value="Inactive">
-                                                Inactive
+                                            <option value="Unknown">
+                                                Unknown
                                             </option>
 
                                         </select>
@@ -1382,22 +1354,7 @@ export default function ResultsPanel({
                                     </th>
 
                                     {/* TASK NAME FILTER */}
-                                    <th className="px-2 py-2">
 
-                                        <input
-                                            type="text"
-                                            value={filters.criticality}
-                                            onChange={e =>
-                                                handleFilterChange(
-                                                    "criticality",
-                                                    e.target.value
-                                                )
-                                            }
-                                            placeholder="Search Criticality..."
-                                            className="w-full min-w-0 border border-slate-300 rounded-md px-2 py-2 text-xs font-normal outline-none focus:ring-2 focus:ring-indigo-400"
-                                        />
-
-                                    </th>
                                     <th className="px-2 py-2">
 
                                         <input
@@ -1533,10 +1490,11 @@ export default function ResultsPanel({
 
                                                 <span className="flex items-center gap-1.5 text-xs">
 
-                                                    <span
-                                                        className={`w-2.5 h-2.5 rounded-full shrink-0 ${statusColors[item.status]
-                                                            }`}
-                                                    />
+                                                    {item.status && (
+                                                        <span
+                                                            className={`w-2.5 h-2.5 rounded-full shrink-0 ${statusColors[item.status]}`}
+                                                        />
+                                                    )}
 
                                                     <span className="truncate">
                                                         {item.status}
@@ -1559,10 +1517,8 @@ export default function ResultsPanel({
                                                 >
                                                     {item.name}
                                                 </button>
+                                                <div className="text-xs text-slate-500">{item.source}</div>
 
-                                            </td>
-                                            <td className="px-2 py-3 text-xs text-slate-600 truncate">
-                                                {item.criticality}
                                             </td>
 
                                             {/* TASK NAME */}
@@ -1575,22 +1531,17 @@ export default function ResultsPanel({
                                                         type="button"
                                                         onClick={() => {
 
-                                                            const tasks =
-                                                                taskData[item.id] || [];
-
-                                                            const matchingTask =
-                                                                tasks.find(
-                                                                    task =>
-                                                                        task.name ===
-                                                                        item.dagTaskName
-                                                                );
-
-                                                            handleSelectTask(
-                                                                item,
-                                                                matchingTask ||
-                                                                tasks[0] ||
-                                                                null
-                                                            );
+                                                            handleSelectTask(item, {
+                                                                id: 0,
+                                                                name: item.dagTaskName,
+                                                                hierarchyLevel: "N/A",
+                                                                status: item.dagTaskStatus,
+                                                                dagTaskStatus: item.dagTaskStatus,
+                                                                owner: "",
+                                                                startTime: "",
+                                                                endTime: "",
+                                                                duration: "",
+                                                            });
 
                                                         }}
                                                         className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer text-left"
@@ -1632,19 +1583,19 @@ export default function ResultsPanel({
                                             {/* BUSINESS UNIT */}
 
                                             <td className="px-2 py-3 text-xs text-slate-600 truncate">
-                                                {item.businessUnit}
+                                                {item.businessUnit || "N/A"}
                                             </td>
 
                                             {/* START TIME */}
 
                                             <td className="px-2 py-3 text-xs text-slate-600 truncate">
-                                                {item.date}
+                                                {item.date || "N/A"}
                                             </td>
 
                                             {/* DURATION */}
 
                                             <td className="px-2 py-3 text-xs text-slate-600 truncate">
-                                                {item.duration}
+                                                {item.duration || "N/A"}
                                             </td>
 
                                         </tr>
@@ -1786,7 +1737,6 @@ export default function ResultsPanel({
                             <TaskDrawer
                                 dag={selectedTask.dag}
                                 task={selectedTask.task}
-                                taskDetails={selectedTask.taskDetails}
                                 onClose={handleCloseTaskDrawer}
                                 activeTab={
                                     activeDrawerTab === "overview"
@@ -1803,8 +1753,8 @@ export default function ResultsPanel({
                             <DagDrawer
                                 dag={selectedDag}
                                 onClose={onCloseDrawer}
-                                onOpenHistoricalTasks={(run) => {
-                                    setSelectedHistoricalRun(run);
+                                onOpenHistoricalTasks={(run, tasks) => {
+                                    setSelectedHistoricalRun({ run, tasks });
                                 }}
                                 activeTab={activeDrawerTab}
                                 setActiveTab={setActiveDrawerTab}
@@ -1833,7 +1783,6 @@ export default function ResultsPanel({
                             <TaskDrawer
                                 dag={popupTask.dag}
                                 task={popupTask.task}
-                                taskDetails={popupTask.taskDetails}
                                 onClose={() => setPopupTask(null)}
                                 activeTab={popupTaskTab}
                                 setActiveTab={(tab) => {

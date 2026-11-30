@@ -1,5 +1,5 @@
 /**
- * Demo run-history response from the shared backend (API-029). The list endpoint returns the latest
+ * Demo run-history response from the Control Plane backend (API-029). The list endpoint returns the latest
  * record per source/type/DAG/task; `/v1/run-history/demo` returns all generated demo records.
  * Live ingestion and persistence are not implemented.
  */
@@ -19,7 +19,7 @@ export type RunRecord = {
   end_date?: string | null;
   /** "HH:MM:SS.ffffff". */
   elapsed_time?: string | null;
-  /** "YYMMDD" in the sample (dag_info.json uses "YYYY-MM-DD"). */
+  /** Business date; legacy feed values may require normalization. */
   business_date?: string | null;
 };
 

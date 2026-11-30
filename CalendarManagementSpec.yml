@@ -11,7 +11,7 @@ info:
     not provide a login endpoint. Local development may explicitly disable auth.
 
     Calendar names are case-sensitive and unique without spaces. Dates are full-date
-    strings (DD-MM-YYYY), without time or timezone components. Date arrays
+    strings (YYYY-MM-DD), without time or timezone components. Date arrays
     contain unique values and are returned in ascending order.
 
     Successful calendar mutations are recorded in the backend audit log.
@@ -554,9 +554,9 @@ components:
 
     CalendarDate:
       type: string
-      pattern: '^[0-9]{2}-[0-9]{2}-[0-9]{4}$'
-      description: Valid calendar date in DD-MM-YYYY format.
-      example: '25-12-2027'
+      pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      description: Valid calendar date in YYYY-MM-DD format.
+      example: '2027-12-25'
 
     CalendarDates:
       type: array
@@ -605,8 +605,8 @@ components:
           items:
             type: string
       example:
-        - '01-01-2027'
-        - '25-12-2027'
+        - '2027-01-01'
+        - '2027-12-25'
 
     CalendarCreateRequest:
       type: object
@@ -756,7 +756,7 @@ components:
           example: dates[0]
         message:
           type: string
-          example: Must be a valid date in DD-MM-YYYY format.
+          example: Must be a valid date in YYYY-MM-DD format.
 
   responses:
     BadRequest:

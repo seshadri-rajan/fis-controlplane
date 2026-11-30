@@ -32,7 +32,7 @@ export type UploadVerification = {
   items: UploadVerificationItem[];
   errors: string[];
 };
-type ApiCalendar = Omit<SpecCalendar, "dates"> & { dates?: string[] };
+type ApiCalendar = SpecCalendar;
 type ApiCalendarPage = {
   calendars: ApiCalendar[];
   page: number;
@@ -40,20 +40,6 @@ type ApiCalendarPage = {
   totalItems: number;
   totalPages: number;
 };
-
-function toUiDate(value: string): string {
-  const match = /^(\d{2})-(\d{2})-(\d{4})$/.exec(value);
-  return match ? `${match[3]}-${match[2]}-${match[1]}` : value;
-}
-
-function toApiDate(value: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  return match ? `${match[3]}-${match[2]}-${match[1]}` : value;
-}
-
-function toUiCalendar(calendar: ApiCalendar): SpecCalendar {
-  return { ...calendar, dates: calendar.dates?.map(toUiDate) };
-}
 
 /**
  * UI-owned session user. Adapted from the new backend's `User` so components do not
@@ -104,7 +90,7 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await (await send(path, init)).json()) as T;
 }
 
@@ -158,7 +144,7 @@ async function listAllCalendars(filters: Record<string, string> = {}): Promise<S
     // `offset` is the page number in this spec (API-015).
     const query = new URLSearchParams({ ...filters, limit: "100", offset: String(page) });
     const result = await request<ApiCalendarPage>(`/v1/calendars?${query}`);
-    calendars.push(...result.calendars.map(toUiCalendar));
+    calendars.push(...result.calendars);
     totalPages = result.totalPages;
     page += 1;
   } while (page <= totalPages);
@@ -183,22 +169,18 @@ export async function listUploadedCalendars(): Promise<SpecCalendar[]> {
 }
 
 export function getCalendarDates(calendarName: string): Promise<string[]> {
-  return request<string[]>(`/v1/calendars/${encodeURIComponent(calendarName)}/dates`).then(
-    (dates) => dates.map(toUiDate),
-  );
+  return request<string[]>(`/v1/calendars/${encodeURIComponent(calendarName)}/dates`);
 }
 
 export function getCalendar(calendarName: string): Promise<SpecCalendar> {
-  return request<ApiCalendar>(`/v1/calendars/${encodeURIComponent(calendarName)}`).then(
-    toUiCalendar,
-  );
+  return request<ApiCalendar>(`/v1/calendars/${encodeURIComponent(calendarName)}`);
 }
 
 /** Builds the backend's required amendment payload from UI dates and the current calendar. */
 export function toWriteRequest(calendar: SpecCalendar, dates: string[]): SpecCalendarWrite {
   return {
     calendarName: calendar.calendarName ?? "",
-    dates: dates.map(toApiDate),
+    dates,
     status: isActive(calendar) ? "ACTIVE" : "INACTIVE",
   };
 }
@@ -210,7 +192,7 @@ export function updateCalendar(
   return request<ApiCalendar>(`/v1/calendars/${encodeURIComponent(calendarName)}/update`, {
     method: "PATCH",
     body: JSON.stringify(body),
-  }).then(toUiCalendar);
+  });
 }
 
 /** ADMIN-only lifecycle endpoints. */
@@ -219,11 +201,11 @@ export function setCalendarActive(calendarName: string, active: boolean): Promis
   return request<ApiCalendar>(
     `/v1/calendars/${encodeURIComponent(calendarName)}/${action}`,
     { method: "POST" },
-  ).then(toUiCalendar);
+  );
 }
 
 export function createSpecCalendar(body: SpecCalendarCreate): Promise<SpecCalendar> {
-  return request<ApiCalendar>("/v1/calendars", json(body)).then(toUiCalendar);
+  return request<ApiCalendar>("/v1/calendars", json(body));
 }
 
 function calendarUploadForm(file: File, year: number): FormData {
@@ -258,7 +240,7 @@ export function uploadCalendarDates(
   return request<ApiCalendar>(`/v1/calendars/${encodeURIComponent(calendarName)}/upload${query}`, {
     method: "POST",
     body: calendarUploadForm(file, year),
-  }).then(toUiCalendar);
+  });
 }
 
 export async function downloadCalendarExcel(calendarName: string): Promise<void> {

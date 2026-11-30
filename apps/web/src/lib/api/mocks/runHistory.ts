@@ -178,10 +178,10 @@ function elapsedText(ms: number): string {
   return `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}.${pad(micros, 6)}`;
 }
 
-/** YYMMDD of the machine's local date, as in the sample. */
+/** ISO date in the machine's local timezone. */
 function businessDate(ms: number): string {
   const date = new Date(ms);
-  return `${pad(date.getFullYear() % 100)}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 const hash = (text: string): number => [...text].reduce((total, ch) => (total * 31 + ch.charCodeAt(0)) % 9973, 7);

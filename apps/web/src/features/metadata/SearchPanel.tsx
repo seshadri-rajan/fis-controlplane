@@ -54,23 +54,6 @@ export default function SearchPanel({
     setShowTooltip(true);
   };
 
-  const isWildcardValid = (value: string) => {
-    if (!value.includes("*")) {
-      return true;
-    }
-
-    const parts = value.split("*");
-
-    return parts.every((part, index) => {
-      // At least 4 characters before the first *
-      if (index === 0) {
-        return part.trim().length >= 5;
-      }
-
-      return true;
-    });
-  };
-
   const handleSearch = (
     e: React.FormEvent<HTMLFormElement>
   ) => {
@@ -88,11 +71,9 @@ export default function SearchPanel({
       return;
     }
 
-    // WILDCARD VALIDATION
-    if (!isWildcardValid(filters.dagName)) {
+    if (filters.dagName.includes("*")) {
       setWildcardError(true);
       setShowError(false);
-      onReset();
       return;
     }
 
@@ -225,7 +206,7 @@ export default function SearchPanel({
       {/* NEW WILDCARD ERROR */}
       {wildcardError && (
         <p className="mt-3 text-sm text-red-600 font-medium">
-          Please enter at least 5 characters before using wildcard (*).
+          Wildcards are not supported. Enter part of a DAG or task name instead.
         </p>
       )}
       {showTooltip &&
@@ -239,8 +220,7 @@ export default function SearchPanel({
               zIndex: 99999
             }}
           >
-            Use * as a wildcard to search multiple DAG
-            or task names. Example: DAG*.
+            Enter part of a DAG or task name. The search is case-insensitive.
           </div>,
           document.body
         )}
