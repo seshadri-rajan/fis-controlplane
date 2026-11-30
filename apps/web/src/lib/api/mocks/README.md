@@ -2,7 +2,7 @@
 
 Mock Service Worker intercepts `fetch()` in development so the UI can be built before the new backend exists. Mocks follow `req-details/api-spec/CalendarManagementSpec.yml` (server root `/v1`), **not** the Calendar Service's current implementation.
 
-Mock mode is the development default and can be selected in the navbar. **Local backend** mode stops MSW and proxies `/v1` to `http://127.0.0.1:8000`; it requires the Calendar Service to run with authentication disabled. The mode is saved in browser local storage. The worker script lives in `public/mockServiceWorker.js`; regenerate it with `npx msw init public --no-save`. Regenerate spec types with `npm run generate:spec`.
+Mock mode is the development default and can be selected in the navbar. **Local backend** mode stops MSW and proxies calendar requests to `http://127.0.0.1:8000` and metadata and run-history requests to `http://127.0.0.1:8001`; it requires both services to run with authentication disabled. The mode is saved in browser local storage. The worker script lives in `public/mockServiceWorker.js`; regenerate it with `npx msw init public --no-save`. Regenerate spec types with `npm run generate:spec`.
 
 ## Mock users
 
@@ -32,10 +32,14 @@ Calendar data lives in `sessionStorage` (`msw-mock-calendars-v4`) so it survives
 
 - `POST /v1/calendars/{name}/activate` and `/deactivate` — **ADMIN only** (403 otherwise); return the calendar with `active` set (API-026). While inactive, `update` and `upload` answer 409.
 
-The same backend also exposes the demo run-history API:
+The separate Control Plane backend exposes the demo run-history API:
 
 - `GET /v1/run-history` — latest generated record for each source/type/DAG/task, used by the Home dashboard.
 - `GET /v1/run-history/demo` — all generated records, including previous runs and an exact duplicate. Live ingestion and persistence are not implemented.
+
+Metadata mock endpoints mirror the temporary Control Plane repository: search and task history
+return empty results, while DAG and task detail requests return 404. The metadata screen calls the
+same endpoints in both modes and does not use its old in-page dummy data.
 
 The spec has no `/me` or `/logout`, so there are no handlers for them. The session is client-side (`src/lib/api/client.ts`): sign-in stores `{token, user}` in `sessionStorage` (`calendar-session`), a reload restores it, and sign-out clears it.
 
@@ -53,7 +57,7 @@ Every assumption below is tracked, with a backend question and status, in `req-d
 
 ## Switching to the real backend
 
-Use **Local backend** in the navbar during development. Calendar APIs and the generated demo run-history API use the same `calendar_service.main:app` backend on port 8000. `/v1/login` and metadata endpoints are not available. Backend mode bypasses UI login only for local development and must not be used as production authentication.
+Use **Local backend** in the navbar during development. Calendar APIs use `calendar_service.main:app` on port 8000; metadata and generated demo run-history APIs use `control_plane.main:app` on port 8001. The metadata repository is not connected to Airflow yet. `/v1/login` is not available. Backend mode bypasses UI login only for local development and must not be used as production authentication.
 
 The final phase is expected to add SSO through the Control Plane and map AD groups to Admin/View roles. Application-level user management is out of scope.
 

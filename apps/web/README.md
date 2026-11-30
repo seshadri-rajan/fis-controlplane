@@ -4,9 +4,8 @@ React SPA. One application serving both the Calendar Service UI and the Control 
 
 ## Why one app, not two
 
-Beyond the obvious (one build, one component library), it means the Control Plane view inherits
-the Calendar Service login. That turns **R-04** — "the control plane UI has no defined
-authentication" — from an accepted risk into a non-issue, for roughly zero extra effort.
+One build and component library serve both views. The two backend services must independently
+validate tokens; a shared UI alone does not provide API authorization.
 
 ## Layout
 
@@ -15,7 +14,7 @@ src/
 ├── features/              Vertical slices. Most work happens here.
 │   ├── navigation/        Main navbar, route paths (BASE_PATH), calendar sub-tab context
 │   ├── home/              Home page (placeholder)
-│   ├── metadata/          Metadata page (placeholder)
+│   ├── metadata/          Metadata search and detail views
 │   ├── calendars/         Create, list, detail, month grid, Calendar section (sub-tabs)
 │   ├── dag-runs/          Control plane view
 │   └── auth/              Login, password change
@@ -47,8 +46,7 @@ All routes live under one prefix, `BASE_PATH` (`/controlPlane`), defined once in
 | `/controlPlane/calendar/create` | Calendar → Create tab |
 
 Older URLs (`/`, `/calendars`, `/create`, `/preview`) and unknown paths redirect to the matching new
-URL or to Home. Signing in or out lands on Home. Home and Metadata are placeholders until the host
-apps provide their content.
+URL or to Home. Signing in or out lands on Home.
 
 ## Generate the API client, do not hand-write it
 
@@ -72,9 +70,9 @@ Vite, TypeScript, TanStack Query, shadcn/ui (Radix + Tailwind).
 
 ## Deployment
 
-Served by FastAPI via `app.frontend("/", directory="dist")`. One container, no CORS configuration,
-no split-origin cookie problems with the session auth from D-01. Split it out later only if
-independent frontend releases are needed.
+Serve the built SPA and configure a same-origin reverse proxy: route `/v1/dags`, `/v1/task`, and
+`/v1/run-history` to the Control Plane and calendar requests to the Calendar Service. Configure
+authentication for both backends; do not rely on the local-development login bypass.
 
 ## Running
 
@@ -82,14 +80,18 @@ independent frontend releases are needed.
 npm install
 npm run dev
 npm run build
+npm run test:metadata
 ```
 
 In development, the navbar's **API mode** selector switches between **Mock** and
-**Local backend**. Mock mode uses MSW and the demo login. Local backend mode stops MSW, proxies
-all `/v1` APIs, including calendars and run history, to the single backend at
-`http://127.0.0.1:8000`. Start `calendar_service.main:app`; keep authentication disabled with
-`CALENDAR_AUTH_ENABLED=false`. This mode is local-development only and grants the local UI an
-ADMIN identity. Run history is generated demo data; metadata is not available from the backend.
+**Local backend**. Mock mode uses MSW and the demo login. Local backend mode stops MSW and proxies
+calendar APIs to `http://127.0.0.1:8000` and metadata and run-history APIs to
+`http://127.0.0.1:8001`. Start both `calendar_service.main:app` and `control_plane.main:app`;
+keep authentication disabled with `CALENDAR_AUTH_ENABLED=false` and
+`CONTROL_PLANE_AUTH_ENABLED=false`. This mode is local-development only and grants the local UI
+an ADMIN identity. Run history is generated demo data; metadata uses an empty temporary repository.
+Metadata search uses case-insensitive substring matching, not wildcards. DAG and task details
+come from the Control Plane APIs; see API-035 for current contract limitations.
 
 SSO through the Control Plane and AD-group-based Admin/View authorization remain deferred to the
 final phase; application-level user management is out of scope.

@@ -6,8 +6,8 @@ records create, upload, amendment, activation, and deactivation actions in the b
 There is no audit-history endpoint. `/health` is public. There is no backend login, session-cookie
 API, or API-key fallback. The web app uses `/v1`; the Airflow client has not been ported.
 
-This is the single backend application for calendar and run-history APIs. Run history is
-generated demo data only; no separate Control Plane server is required.
+Metadata and run-history APIs are served by the separate
+[Control Plane](../control_plane/README.md).
 
 ## Run locally
 
@@ -33,17 +33,56 @@ Open [interactive API docs](http://127.0.0.1:8000/docs). The default SQLite data
 mode permits **all** reads and writes and records `local-development` as the actor. Never
 expose this mode to untrusted clients.
 
-### Run history demo
+The service reads `.env` from the process working directory. When starting from the repository
+root, copy `.env.example` to `.env` for local settings. Environment variables override `.env`.
+Set `CALENDAR_DB_BACKEND=sqlite` and `CALENDAR_DB_NAME` to a local database path, or select
+`postgresql` and supply all of `CALENDAR_DB_NAME`, `CALENDAR_DB_HOST`, `CALENDAR_DB_PORT`,
+`CALENDAR_DB_USER`, and `CALENDAR_DB_PASSWORD`. The application constructs the connection URL;
+`CALENDAR_DB_URL` is not used. Settings are cached for the process, so restart after changing
+them. Do not commit `.env` or place database credentials in command-line arguments.
 
-The same application on port 8000 serves:
+In Kubernetes, supply the PostgreSQL settings from an existing Secret, for example in the
+container specification:
 
-- `GET /v1/run-history`: latest generated record per source/type/DAG/task.
-- `GET /v1/run-history/demo`: the complete generated feed, including older and duplicate rows.
+```yaml
+env:
+  - name: CALENDAR_DB_BACKEND
+    value: "postgresql"
+  - name: CALENDAR_DB_HOST
+    valueFrom:
+      secretKeyRef:
+        name: calendar-database
+        key: host
+  - name: CALENDAR_DB_PORT
+    value: "5432"
+  - name: CALENDAR_DB_NAME
+    valueFrom:
+      secretKeyRef:
+        name: calendar-database
+        key: database
+  - name: CALENDAR_DB_USER
+    valueFrom:
+      secretKeyRef:
+        name: calendar-database
+        key: username
+  - name: CALENDAR_DB_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: calendar-database
+        key: password
+  - name: CALENDAR_AUTO_CREATE_SCHEMA
+    value: "false"
+  - name: CALENDAR_AUTH_ENABLED
+    value: "true"
+```
 
-These demo endpoints remain unauthenticated and are for local development only. They do not read
-persisted data or ingest live Airflow events; do not expose them as production APIs.
+Create the referenced Secret separately. Configure the required OAuth settings before starting
+with authentication enabled.
 
-For deployment, set `CALENDAR_DB_URL` to a **fresh** PostgreSQL database and
+Calendar date lookups use stored dates directly with SQLite, including optional exclusions.
+With PostgreSQL they call `controlplane.get_run_dates`, which must be supplied by the database.
+
+For deployment, configure a **fresh** PostgreSQL database using the settings above and set
 `CALENDAR_AUTO_CREATE_SCHEMA=false`. From `apps\calendar_service`, run `uv run alembic upgrade head`
 before starting the API. Alembic creates the layout in
 [CalendarManagementSchema.sql](../../CalendarManagementSchema.sql); don't apply both.

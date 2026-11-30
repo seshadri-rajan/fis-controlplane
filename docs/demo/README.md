@@ -26,7 +26,8 @@ calendar has no free weekday to move a run onto. See [RECORD.md](../../RECORD.md
 Needs the app running locally, with the session cookie relaxed for plain http:
 
 ```powershell
-$env:CALENDAR_DB_URL = "sqlite+aiosqlite:///./demo.db"
+$env:CALENDAR_DB_BACKEND = "sqlite"
+$env:CALENDAR_DB_NAME = "./demo.db"
 $env:CALENDAR_SESSION_COOKIE_SECURE = "false"
 
 .\.venv\Scripts\python.exe -m calendar_service.jobs.bootstrap --admin-user a.patodi --admin-email you@example.com --holiday-calendar US --region US

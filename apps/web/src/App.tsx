@@ -22,17 +22,8 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return user ? <>{children}</> : <LoginPage />;
 }
 
-function BackendFeatureUnavailable({ feature }: { feature: string }) {
-  return (
-    <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-      {feature} isn’t available from the local Calendar Service backend.
-    </div>
-  );
-}
-
 export default function App() {
-  const { isLocalBackend } = useApiMode();
-
+  const { mode } = useApiMode();
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <Navbar />
@@ -41,16 +32,7 @@ export default function App() {
         <RequireAuth>
           <Routes>
             <Route path={HOME_PATH} element={<HomePage />} />
-            <Route
-              path={METADATA_PATH}
-              element={
-                isLocalBackend ? (
-                  <BackendFeatureUnavailable feature="DAG and task metadata" />
-                ) : (
-                  <MetadataPage />
-                )
-              }
-            />
+            <Route path={METADATA_PATH} element={<MetadataPage key={mode} />} />
             <Route path={`${CALENDAR_PATH}/*`} element={<CalendarSection />} />
             {/* Pre-prefix URLs, and the older /preview that the screenshots point at. */}
             <Route path="/calendars" element={<Navigate to={CALENDARS_PATH} replace />} />

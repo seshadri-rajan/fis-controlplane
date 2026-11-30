@@ -420,8 +420,8 @@ export interface components {
         CalendarName: string;
         /**
          * Format: date
-         * @description Valid  full-date in DD-MM-YYYY format.
-         * @example 25-12-2027
+         * @description Valid full-date in YYYY-MM-DD format.
+         * @example 2027-12-25
          */
         CalendarDate: string;
         /** @description Unique calendar dates; responses are sorted ascending. */
@@ -434,8 +434,8 @@ export interface components {
         };
         /**
          * @example [
-         *       "01-01-2027",
-         *       "25-12-2027"
+         *       "2027-01-01",
+         *       "2027-12-25"
          *     ]
          */
         UploadVerificationItem: {

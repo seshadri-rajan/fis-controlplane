@@ -1,0 +1,220 @@
+from datetime import UTC, datetime
+
+import pytest
+from control_plane.api.metadata_schemas import (
+    DagDetails,
+    DagHistoryRun,
+    DagRun,
+    DependencyReference,
+    OperationalMetadata,
+    TaskConfiguration,
+    TaskDetails,
+    TaskRunHistoryItem,
+    TotalCount,
+)
+from control_plane.config.settings import get_settings
+from control_plane.infra.database.metadata_repository import MetadataRepository
+from control_plane.main import app
+from fastapi.testclient import TestClient
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setenv("CONTROL_PLANE_AUTH_ENABLED", "false")
+    get_settings.cache_clear()
+    with TestClient(app) as test_client:
+        yield test_client
+    get_settings.cache_clear()
+
+
+def test_metadata_search_returns_empty_repository_results(client) -> None:
+    search = client.get(
+        "/v1/dags",
+        params={
+            "source": "FFIO",
+            "dag_id": "parent_dag",
+            "business_unit": "FFIO",
+            "application_id": "app-1",
+            "dag_run_status": "success",
+            "page": 2,
+            "limit": 5,
+        },
+    )
+    assert search.status_code == 200
+    assert search.json() == {
+        "items": [],
+        "total_count": {
+            "total_records": 0,
+            "failed": 0,
+            "in_progress": 0,
+            "paused": 0,
+            "inactive": 0,
+        },
+    }
+
+
+def test_metadata_search_returns_repository_runs_and_counts(client, monkeypatch) -> None:
+    async def search_dags(self, **filters):
+        assert filters["dag_id"] == "parent"
+        return [
+            DagRun(
+                source="FFIO",
+                dag_id="parent",
+                criticality="High",
+                business_unit="FFIO",
+                run_id="run-1",
+                state="failed",
+                logical_date=datetime(2026, 11, 29, tzinfo=UTC),
+                start_date=None,
+                end_date=None,
+                elapsed_time=None,
+                business_date=None,
+                next_run=None,
+            )
+        ], TotalCount(total_records=1, failed=1)
+
+    monkeypatch.setattr(MetadataRepository, "search_dags", search_dags)
+    response = client.get("/v1/dags", params={"dag_id": "parent"})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["items"][0]["run_id"] == "run-1"
+    assert result["items"][0]["criticality"] == "High"
+    assert "latest_run" not in result["items"][0]
+    assert result["total_count"]["failed"] == 1
+
+
+def test_metadata_search_returns_dag_without_run(client, monkeypatch) -> None:
+    async def search_dags(self, **filters):
+        return [
+            DagRun(
+                source="FFIO",
+                dag_id="no-runs",
+                criticality="",
+                business_unit="FFIO",
+                run_id=None,
+                state=None,
+                logical_date=None,
+                start_date=None,
+                end_date=None,
+                elapsed_time=None,
+                business_date=None,
+                next_run=None,
+            )
+        ], TotalCount(total_records=1)
+
+    monkeypatch.setattr(MetadataRepository, "search_dags", search_dags)
+    response = client.get("/v1/dags")
+    assert response.status_code == 200
+    item = response.json()["items"][0]
+    assert item["dag_id"] == "no-runs"
+    assert item["criticality"] == ""
+    assert item["run_id"] is None
+    assert item["state"] is None
+    assert item["logical_date"] is None
+
+
+def test_metadata_detail_routes_return_not_found_without_repository_records(client) -> None:
+    source_first_dag_response = client.get("/v1/FFIO/dags/parent_dag")
+    task_detail_response = client.get("/v1/FFIO/dags/parent_dag/tasks/task-1")
+
+    assert source_first_dag_response.status_code == 404
+    assert task_detail_response.status_code == 404
+
+
+def test_dag_details_return_history_and_dependency_fields(client, monkeypatch) -> None:
+    async def get_dag_details(self, *, source, dag_id):
+        assert (source, dag_id) == ("FFIO", "parent")
+        return DagDetails(
+            source=source,
+            dag_id=dag_id,
+            business_unit=None,
+            task_id="task-1",
+            task_status="success",
+            metadata=OperationalMetadata(
+                slo=None, category=None, severity=None, critical_path=None,
+                support_group=None, application_id=None, bundel_name=None,
+            ),
+            upstream=[
+                DependencyReference(source=source, dag_id=None, task_ids=[], dags_ids=["other"])
+            ],
+            history=[
+                DagHistoryRun(
+                    criticality="High", run_id="run-1", state="success",
+                    start_date=None, end_date=None, elapsed_time=None,
+                )
+            ],
+        )
+
+    monkeypatch.setattr(MetadataRepository, "get_dag_details", get_dag_details)
+    response = client.get("/v1/FFIO/dags/parent")
+    assert response.status_code == 200
+    assert response.json()["history"][0]["criticality"] == "High"
+    assert response.json()["upstream"][0]["dags_ids"] == ["other"]
+
+
+def test_task_details_include_embedded_run_history(client, monkeypatch) -> None:
+    async def get_task_details(self, *, source, dag_id, task_id) -> TaskDetails:
+        assert (source, dag_id, task_id) == ("FFIO", "parent_dag", "task-1")
+        return TaskDetails(
+            source=source,
+            task_id=task_id,
+            task_status="success",
+            configuration=TaskConfiguration(
+                command=None,
+                profile=None,
+                hostname=None,
+                task_type=None,
+                timeout_seconds=None,
+            ),
+            history=[
+                TaskRunHistoryItem(
+                    run_id="run-1",
+                    state="success",
+                    logical_date=None,
+                    start_date=None,
+                    end_date=None,
+                    elapsed_time="00:00:02.5",
+                )
+            ],
+        )
+
+    monkeypatch.setattr(MetadataRepository, "get_task_details", get_task_details)
+    response = client.get("/v1/FFIO/dags/parent_dag/tasks/task-1")
+
+    assert response.status_code == 200
+    assert response.json()["history"] == [
+        {
+            "run_id": "run-1",
+            "state": "success",
+            "logical_date": None,
+            "start_date": None,
+            "end_date": None,
+            "elapsed_time": "00:00:02.5",
+        }
+    ]
+
+
+def test_metadata_openapi_contains_source_and_dag_context_parameters(client) -> None:
+    schema = client.get("/openapi.json").json()
+    paths = schema["paths"]
+
+    assert "/v1/dags" in paths
+    assert "/v1/{source}/dags/{dag_id}" in paths
+    task_path = "/v1/{source}/dags/{dag_id}/tasks/{task_id}"
+    assert task_path in paths
+    assert "/v1/{source}/dags/{dag_run_id}/tasks/{task_id}" not in paths
+    assert "/v1/dags/{dag_id}/details" not in paths
+    assert "/v1/task/{task_id}/details" not in paths
+    assert "/v1/task/{task_id}/history" not in paths
+    parameters = paths[task_path]["get"]["parameters"]
+    assert {parameter["name"] for parameter in parameters} == {"source", "dag_id", "task_id"}
+    assert all(parameter["in"] == "path" for parameter in parameters)
+    assert paths[task_path]["get"]["operationId"] == "getTaskDetails"
+    search_params = {parameter["name"] for parameter in paths["/v1/dags"]["get"]["parameters"]}
+    assert {"source", "dag_id", "task_id", "business_unit", "application_id"} <= search_params
+    assert paths["/v1/dags"]["get"]["security"] == [{"bearerAuth": []}]
+
+
+def test_metadata_search_validates_pagination_and_run_state(client) -> None:
+    assert client.get("/v1/dags", params={"page": 0}).status_code == 400
+    assert client.get("/v1/dags", params={"dag_run_status": "unknown"}).status_code == 400

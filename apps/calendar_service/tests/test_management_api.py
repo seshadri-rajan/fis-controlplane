@@ -1,10 +1,12 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import jwt
 import pytest
 from calendar_service.config.settings import get_settings
+from calendar_service.infra.database.management import ManagedCalendarRepository
 from calendar_service.infra.database.session import get_engine, get_session_factory
 from calendar_service.main import app
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -22,7 +24,8 @@ XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 @pytest.fixture
 def db_path(tmp_path, monkeypatch):
     path = tmp_path / "calendar.db"
-    monkeypatch.setenv("CALENDAR_DB_URL", f"sqlite+aiosqlite:///{path.as_posix()}")
+    monkeypatch.setenv("CALENDAR_DB_BACKEND", "sqlite")
+    monkeypatch.setenv("CALENDAR_DB_NAME", path.as_posix())
     monkeypatch.setenv("CALENDAR_AUTO_CREATE_SCHEMA", "true")
     get_settings.cache_clear()
     get_engine.cache_clear()
@@ -39,6 +42,13 @@ def client(db_path, monkeypatch):
     monkeypatch.setenv("CALENDAR_UPLOAD_MAX_BYTES", "5242880")
     with TestClient(app) as client:
         yield client
+
+
+def test_calendar_app_does_not_expose_control_plane_routes(client):
+    paths = client.get("/openapi.json").json()["paths"]
+    assert "/v1/calendars" in paths
+    assert "/v1/dags" not in paths
+    assert "/v1/run-history" not in paths
 
 
 def create(client, name, *dates):
@@ -85,19 +95,20 @@ def test_calendar_lifecycle_and_audit(client, db_path):
         "calendars": [], "page": 1, "pageSize": 20, "totalItems": 0, "totalPages": 0,
     }
 
-    created = create(client, "Test", "01-01-2028", "31-12-2027")
+    created = create(client, "Test", "2028-01-01", "2027-12-31")
     assert created.status_code == 201
     assert created.headers["Location"] == f"{BASE}/Test"
     initial = created.json()
-    assert initial["dates"] == ["31-12-2027", "01-01-2028"]
+    assert initial["dates"] == ["2027-12-31", "2028-01-01"]
     assert initial["createdAt"] == initial["updatedAt"]
     assert initial["createdBy"] == "local-development"
     assert create(client, "Test").status_code == 400
     assert create(client, "test").status_code == 201
     assert create(client, "uploadedCalendars").status_code == 400
     assert create(client, "bad name").status_code == 400
-    assert create(client, "BadDate", "29-02-2027").status_code == 400
-    assert create(client, "Duplicate", "01-01-2028", "01-01-2028").status_code == 400
+    assert create(client, "BadDate", "2027-02-29").status_code == 400
+    assert create(client, "LegacyDate", "29-02-2028").status_code == 400
+    assert create(client, "Duplicate", "2028-01-01", "2028-01-01").status_code == 400
     assert client.get(f"{BASE}/bad%20name").status_code == 400
 
     page = client.get(BASE, params={"limit": 1, "offset": 2}).json()
@@ -110,7 +121,7 @@ def test_calendar_lifecycle_and_audit(client, db_path):
     assert client.get(BASE, params={"offset": 0}).json()["details"][0]["field"] == "offset"
 
     assert upload(client, "Test", xlsx(f"{UPLOAD_YEAR}-01-01")).status_code == 201
-    update = {"calendarName": "Test", "status": "ACTIVE", "dates": ["29-02-2028"]}
+    update = {"calendarName": "Test", "status": "ACTIVE", "dates": ["2028-02-29"]}
     assert client.patch(f"{BASE}/test/update", json=update).status_code == 400
     assert client.patch(f"{BASE}/Absent/update", json=update | {
         "calendarName": "Absent",
@@ -118,7 +129,7 @@ def test_calendar_lifecycle_and_audit(client, db_path):
     changed = client.patch(f"{BASE}/Test/update", json=update)
     assert changed.status_code == 200
     assert changed.json()["status"] == "ACTIVE"
-    assert changed.json()["dates"] == ["29-02-2028"]
+    assert changed.json()["dates"] == ["2028-02-29"]
     assert changed.json()["createdAt"] == initial["createdAt"]
     assert changed.json()["updatedAt"] > initial["updatedAt"]
     assert client.get(f"{BASE}/Test").json() == changed.json()
@@ -130,6 +141,46 @@ def test_calendar_lifecycle_and_audit(client, db_path):
             ).all() == ["CREATE", "CREATE", "UPLOAD", "UPDATE"]
     finally:
         engine.dispose()
+
+
+def test_calendar_dates_are_formatted_as_iso(client, monkeypatch):
+    async def get_run_dates(self, run_calendar, exclude_calendar):
+        assert (run_calendar, exclude_calendar) == ("main", None)
+        return [date(2028, 2, 29), date(2027, 12, 31)]
+
+    monkeypatch.setattr(ManagedCalendarRepository, "get_run_dates", get_run_dates)
+    response = client.get(f"{BASE}/main/dates")
+    assert response.status_code == 200
+    assert response.json() == ["2027-12-31", "2028-02-29"]
+
+
+def test_calendar_dates_sqlite_handles_exclusions_and_missing_calendars(client):
+    assert create(client, "main", "2028-02-29", "2027-12-31").status_code == 201
+    assert create(client, "exclude", "2028-02-29", "2029-01-01").status_code == 201
+    assert create(client, "empty").status_code == 201
+
+    path = f"{BASE}/main/dates"
+    assert client.get(path).json() == ["2027-12-31", "2028-02-29"]
+    assert client.get(path, params={"excludeCalendar": "exclude"}).json() == ["2027-12-31"]
+    assert client.get(path, params={"excludeCalendar": "main"}).json() == []
+    assert client.get(f"{BASE}/empty/dates").json() == []
+    assert client.get(f"{BASE}/missing/dates").status_code == 404
+    assert client.get(path, params={"excludeCalendar": "missing"}).status_code == 404
+    missing_exclusion = client.get(f"{BASE}/empty/dates", params={"excludeCalendar": "missing"})
+    assert missing_exclusion.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_calendar_dates_postgresql_uses_database_function():
+    session = MagicMock()
+    session.get_bind.return_value.dialect.name = "postgresql"
+    session.scalars = AsyncMock(return_value=[date(2028, 2, 29)])
+    repository = ManagedCalendarRepository(session)
+
+    assert await repository.get_run_dates("main", None) == [date(2028, 2, 29)]
+    statement, parameters = session.scalars.await_args.args
+    assert "controlplane.get_run_dates" in str(statement)
+    assert parameters == {"run_calendar": "main", "exclude_calendar": None}
 
 
 def test_new_calendar_name_is_alphanumeric_and_limited_to_70(client):
@@ -147,7 +198,7 @@ def test_create_calendar_from_upload_is_single_request_and_rejects_existing_name
     )
     assert created.status_code == 201
     assert created.json()["uploaded"] is True
-    assert created.json()["dates"] == [f"01-01-{UPLOAD_YEAR}"]
+    assert created.json()["dates"] == [f"{UPLOAD_YEAR}-01-01"]
 
     conflict = upload(
         client,
@@ -156,7 +207,7 @@ def test_create_calendar_from_upload_is_single_request_and_rejects_existing_name
         create_only=True,
     )
     assert conflict.status_code == 409
-    assert client.get(f"{BASE}/FromFile").json()["dates"] == [f"01-01-{UPLOAD_YEAR}"]
+    assert client.get(f"{BASE}/FromFile").json()["dates"] == [f"{UPLOAD_YEAR}-01-01"]
 
 
 def test_admin_calendar_lifecycle_and_audit(client, db_path):
@@ -184,11 +235,11 @@ def test_admin_calendar_lifecycle_and_audit(client, db_path):
 def test_upload_replace_year_and_exclude_dates(client):
     assert client.get(f"{BASE}/uploadedCalendars").json() == []
     next_year = UPLOAD_YEAR + 1
-    assert create(client, "main", f"02-01-{UPLOAD_YEAR}", f"01-01-{next_year}").status_code == 201
+    assert create(client, "main", f"{UPLOAD_YEAR}-01-02", f"{next_year}-01-01").status_code == 201
     assert upload(
         client, "main", xlsx(f"{UPLOAD_YEAR}-01-31", f"{UPLOAD_YEAR}-01-01")
     ).json()["dates"] == [
-        f"01-01-{UPLOAD_YEAR}", f"31-01-{UPLOAD_YEAR}", f"01-01-{next_year}",
+        f"{UPLOAD_YEAR}-01-01", f"{UPLOAD_YEAR}-01-31", f"{next_year}-01-01",
     ]
     assert upload(
         client, "exclude", xlsx(f"{UPLOAD_YEAR}-01-31", f"{UPLOAD_YEAR}-01-02")
@@ -198,7 +249,7 @@ def test_upload_replace_year_and_exclude_dates(client):
     ]
     dates_path = f"{BASE}/main/dates"
     assert client.get(dates_path, params={"excludeCalendar": "exclude"}).json() == [
-        "01-01-2027", "01-01-2028",
+        f"{UPLOAD_YEAR}-01-01", f"{next_year}-01-01",
     ]
     assert client.get(dates_path, params={"excludeCalendar": "absent"}).status_code == 404
     yesterday = datetime.now(UTC).date() - timedelta(days=1)
@@ -234,7 +285,7 @@ def test_upload_replace_year_and_exclude_dates(client):
     ).status_code == 415
     assert client.post(f"{BASE}/main/upload", json={}).status_code == 415
     assert client.get(dates_path).json() == [
-        f"01-01-{UPLOAD_YEAR}", f"31-01-{UPLOAD_YEAR}", f"01-01-{next_year}",
+        f"{UPLOAD_YEAR}-01-01", f"{UPLOAD_YEAR}-01-31", f"{next_year}-01-01",
     ]
 
 
@@ -279,7 +330,7 @@ def test_verify_dates_returns_per_row_status_and_errors(client):
 
 
 def test_excel_export_includes_all_dates_as_iso_strings(client):
-    dates = [f"01-01-{UPLOAD_YEAR}", f"31-12-{UPLOAD_YEAR + 1}"]
+    dates = [f"{UPLOAD_YEAR}-01-01", f"{UPLOAD_YEAR + 1}-12-31"]
     assert create(client, "Exportable", *dates).status_code == 201
 
     response = client.get(f"{BASE}/Exportable/export")
@@ -370,7 +421,7 @@ def test_jwt_signature_audience_issuer_expiry_and_editor_mapping(db_path, monkey
         assert uploaded.status_code == 201
         amendment = authenticated.patch(
             f"{BASE}/allowed/update",
-            json={"calendarName": "allowed", "status": "ACTIVE", "dates": ["02-01-2027"]},
+            json={"calendarName": "allowed", "status": "ACTIVE", "dates": ["2027-01-02"]},
             headers=headers(realm_access={"roles": ["calendar-write"]}),
         )
         assert amendment.status_code == 403

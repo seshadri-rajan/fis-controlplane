@@ -10,6 +10,7 @@ import {
 } from "../../lib/api/client";
 import type { ApiError, SpecCalendar } from "../../lib/api/client";
 import { isActive } from "../../lib/api/proposed";
+import { todayIso } from "../../lib/dates";
 import { useAuth } from "../auth/AuthProvider";
 import { amendPath } from "../navigation/paths";
 import { useTabs } from "../navigation/TabsProvider";
@@ -54,10 +55,11 @@ function holidayCalendarOf(calendar: SpecCalendar): string {
   return calendar.holidayCalendar || "None";
 }
 
-const formatDate = (iso: string | undefined) =>
-  iso
-    ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
-    : "–";
+const formatDate = (iso: string | undefined) => {
+  if (!iso) return "–";
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : todayIso(date);
+};
 
 export default function CalendarsPage() {
   const { setTab } = useTabs();
