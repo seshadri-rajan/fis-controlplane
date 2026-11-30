@@ -1,0 +1,1189 @@
+openapi: 3.0.3
+
+info:
+  title: Central Airflow DAG Metadata API
+  version: 1.0.0
+  description: |
+    Provides centralized DAG metadata, latest run information, task details,
+    and execution history across Airflow sources.
+
+    A DAG is uniquely identified by source and dag_id. An Airflow run_id is
+    unique only within a DAG; therefore, task requests also require source
+    and dag_id.
+
+    The dag_id request parameter maps to dag_id in responses. The
+    dag_run_id path parameter maps to the native Airflow run_id.
+
+    Business dates are normalized to ISO 8601 YYYY-MM-DD, including historical
+    source values represented as YYMMDD. Timestamps use RFC 3339 and retain
+    their UTC offset. Duration strings retain fractional-second precision.
+
+    Business unit is centrally maintained metadata and may be null when
+    unavailable from the source.
+
+servers:
+  - url: /v1
+    description: Version 1 API root
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: DAGs
+    description: Search and retrieve centralized DAG metadata.
+  - name: Task
+    description: Retrieve Task execution Details.
+
+paths:
+  /dags:
+    get:
+      tags: [DAGs]
+      operationId: searchDags
+      summary: Search DAG metadata and latest runs
+      description: |
+        Returns one item per matching source and DAG, including metadata and
+        its latest run.
+
+        Filters are combined using AND. dag_id performs a case-insensitive
+        substring match; source and business_unit use case-sensitive exact
+        matches. dag_run_status filters the latest run, not historical runs.
+
+        The latest run is selected by greatest logical_date, with run_id
+        ascending as the tie-breaker. DAGs without runs have latest_run set
+        to null and are excluded when dag_run_status is supplied.
+
+        Results are ordered by source ascending, then dag_id ascending.
+        No matches or a page beyond the available results returns 200 with
+        an empty items array.
+      parameters:
+        - name: dag_id or task_id
+          in: query
+          description: Case-insensitive substring of the DAG identifier.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 250
+          example: parent_dag
+        - name: business_unit
+          in: query
+          description: Exact business unit identifier.
+          schema:
+            $ref: '#/components/schemas/BusinessUnit'
+        - name: application_id
+          in: query
+          description: Application Id.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 250
+      responses:
+        '200':
+          description: Matching DAG metadata and latest runs retrieved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DagSearchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /{source}/dags/{dag_id}:
+    parameters:
+      - $ref: '#/components/parameters/DagName'
+      - $ref: '#/components/parameters/Source'
+    get:
+      tags: [DAGs]
+      operationId: getDagDetails
+      summary: Get DAG details by name
+      description: |
+        Returns metadata and upstream dependencies, history, taskList for the exact DAG
+        identifier in the specified source. DAG identifiers are case-sensitive.
+        Run-specific execution and task data are available through the
+        history and task endpoints.
+      responses:
+        '200':
+          description: DAG details retrieved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DagDetails'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/DagNotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  
+
+  /{source}/dags/{dag_id}/tasks/{task_id}:
+    parameters:
+      - $ref: '#/components/parameters/TaskName'
+      - $ref: '#/components/parameters/DagName'
+      - $ref: '#/components/parameters/Source'
+    get:
+      tags: [Task]
+      operationId: getTaskDetails
+      summary: Get Task Details for a Task
+      description: |
+        Returns task instances,  configuration, history , depedency
+         for the specified task_id.
+
+        URL-encode the task_id path value, including any reserved characters.
+
+        Mapped tasks are distinguished by map_index. Results are ordered by
+        hierarchy_level ascending with nulls last, then task_id ascending,
+        then map_index ascending.
+
+        An existing run without matching tasks returns 200 with an empty
+        items array. A missing task or run returns 404.
+
+      responses:
+        '200':
+          description: Task Details retrieved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskDetails'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/DagNotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /{source}/dags/{dag_run_id}/tasks/{task_id}:
+    parameters:
+      - $ref: '#/components/parameters/TaskName'
+      - $ref: '#/components/parameters/RunId'
+      - $ref: '#/components/parameters/Source'
+    get:
+      tags: [Task]
+      operationId: getTaskList
+      summary: Get Task List for a History Dags
+      description: |
+        Returns task List 
+         for the specified task_id, dag_run_id.
+
+        URL-encode the task_id ,dag_run_id , source path value, including any reserved characters.
+
+        Mapped tasks are distinguished by map_index. Results are ordered by
+        hierarchy_level ascending with nulls last, then task_id ascending,
+        then map_index ascending.
+
+        An existing run without matching tasks returns 200 with an empty
+        items array. A missing task or run returns 404.
+
+      responses:
+        '200':
+          description: Task Details retrieved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DagRunTasksDetails'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/DagNotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+ 
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: 'Supply Authorization: Bearer <token>.'
+
+  parameters:
+    DagName:
+      name: dag_id
+      in: path
+      required: true
+      description: Exact, case-sensitive DAG identifier.
+      schema:
+        $ref: '#/components/schemas/DagId'
+    
+    TaskName:
+      name: task_id
+      in: path
+      required: true
+      description: Exact, case-sensitive Task identifier.
+      schema:
+        $ref: '#/components/schemas/TaskId'
+    
+    Source:
+      name: source
+      in: path
+      required: true
+      description: Restrict results to a source namespace.
+      schema:
+        $ref: '#/components/schemas/Source'
+    
+    RunId:
+      name: runId
+      in: path
+      required: true
+      description: Restrict results to a Dag RunId namespace.
+      schema:
+        $ref: '#/components/schemas/DagRunId'
+
+    OptionalSource:
+      name: source
+      in: query
+      description: Restrict results to a source namespace.
+      schema:
+        $ref: '#/components/schemas/Source'
+
+    Page:
+      name: page
+      in: query
+      description: One-based page number.
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        default: 1
+
+    Limit:
+      name: limit
+      in: query
+      description: Maximum number of items returned per page.
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 200
+        default: 20
+
+  schemas:
+    Source:
+      type: string
+      minLength: 1
+      maxLength: 128
+      description: |
+        Case-sensitive source namespace, such as FFIO or AM.
+        Values are not restricted to these examples.
+      example: FFIO
+    
+    Criticality:
+      type: string
+      minLength: 0
+      maxLength: 128
+      example: High
+
+    DagId:
+      type: string
+      minLength: 1
+      maxLength: 250
+      description: Native Airflow DAG identifier.
+      example: parent_dag
+    
+    TaskId:
+      type: string
+      minLength: 1
+      maxLength: 250
+      description: Native Airflow Task identifier.
+      example: task1
+    
+    TaskRunId:
+      type: string
+      minLength: 1
+      maxLength: 250
+      description: Native Airflow task identifier, unique within a Task.
+      example: manual__2026-10-02T10:30:37.678755+00:00
+
+    DagRunId:
+      type: string
+      minLength: 1
+      maxLength: 250
+      description: Native Airflow run identifier, unique within a DAG.
+      example: manual__2026-10-02T10:30:37.678755+00:00
+
+    DagRunState:
+      type: string
+      enum:
+        - queued
+        - running
+        - success
+        - failed
+      example: success
+    
+    BusinessUnit:
+      type: string
+      enum:
+        - FFIO
+        - AMT
+        - LAB
+
+    TaskState:
+      type: string
+      enum:
+        - none
+        - scheduled
+        - queued
+        - running
+        - success
+        - restarting
+        - failed
+        - up_for_retry
+        - up_for_reschedule
+        - upstream_failed
+        - skipped
+        - deferred
+        - removed
+      description: The value none represents a task without an assigned state.
+      example: success
+
+    Pagination:
+      type: object
+      additionalProperties: false
+      required: [page, limit, total_items, total_pages]
+      properties:
+        page:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        limit:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+          example: 20
+        total_items:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Total matching records before pagination.
+          example: 42
+        total_pages:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Ceiling of total_items divided by limit; zero when empty.
+          example: 3
+          
+    TotalCount:
+      type: object
+      additionalProperties: false
+      required: [total_records]
+      properties:
+        total_records:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 68
+        failed:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 20
+        in_progress:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 42
+        paused:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 3
+        inactive:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 3
+  
+    DagDependencies:
+      type: object
+      additionalProperties: false
+      required:
+        - source
+        - dag_id
+        - upstream
+        - downstream
+      properties:
+        source:
+          $ref: '#/components/schemas/Source'
+        dag_id:
+          $ref: '#/components/schemas/DagId'
+          example: FFIO
+        upstream:
+          type: array
+          description: |
+            Upstream dependency references. An empty array indicates no
+            upstream dependencies are recorded.
+          items:
+            $ref: '#/components/schemas/DependencyReference'
+        downstream:
+          type: array
+          description: |
+            Upstream dependency references. An empty array indicates no
+            upstream dependencies are recorded.
+          items:
+            $ref: '#/components/schemas/DependencyReference'
+
+    TaskDependencies:
+      type: object
+      additionalProperties: false
+      required:
+        - source
+        - task_id
+        - upstream
+        - downstream
+      properties:
+        source:
+          $ref: '#/components/schemas/Source'
+        task_id:
+          $ref: '#/components/schemas/TaskId'
+          example: FFIO
+        upstream:
+          type: array
+          description: |
+            Upstream dependency references. An empty array indicates no
+            upstream dependencies are recorded.
+          items:
+            $ref: '#/components/schemas/DependencyReference'
+        downstream:
+          type: array
+          description: |
+            Upstream dependency references. An empty array indicates no
+            upstream dependencies are recorded.
+          items:
+            $ref: '#/components/schemas/DependencyReference'
+
+    DagDetails:
+      type: object
+      additionalProperties: false
+      required:
+        - source
+        - dag_id
+        - business_unit
+        - task_id
+        - task_status
+        - metadata
+      properties:
+        source:
+          $ref: '#/components/schemas/Source'
+        dag_id:
+          $ref: '#/components/schemas/DagId'
+        task_id:
+          $ref: '#/components/schemas/TaskId'
+        task_status:
+          $ref: '#/components/schemas/TaskState'
+        business_unit:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 128
+          description: Owning business unit; null when not available.
+          example: FFIO
+        metadata:
+          $ref: '#/components/schemas/OperationalMetadata'
+        upstream:
+          type: array
+          description: |
+            Upstream dependency references. An empty array indicates no
+            upstream dependencies are recorded.
+          items:
+            $ref: '#/components/schemas/DependencyReference'
+        downstream:
+          type: array
+          description: |
+            Upstream dependency references. An empty array indicates no
+            upstream dependencies are recorded.
+          items:
+            $ref: '#/components/schemas/DependencyReference'
+        history:
+          type: array
+          description: Unique DAG runs; task-level history is not included.
+          items:
+            $ref: '#/components/schemas/DagHistoryRun'
+        tasks:
+          $ref: '#/components/schemas/DagRunTasksDetails'
+
+    OperationalMetadata:
+      type: object
+      additionalProperties: false
+      required:
+        - slo
+        - category
+        - severity
+        - critical_path
+        - support_group
+        - application_id
+        - bundel_name
+      properties:
+        slo:
+          type: string
+          nullable: true
+          description: Source-defined service-level objective.
+        category:
+          type: string
+          nullable: true
+          description: Source-defined DAG category.
+        severity:
+          type: string
+          nullable: true
+          description: Source-defined operational severity classification.
+        critical_path:
+          type: string
+          nullable: true
+          description: Source-defined critical-path designation.
+        support_group:
+          type: string
+          nullable: true
+          description: Responsible operational support group.
+        application_id:
+          type: string
+          nullable: true
+          description: Owning application identifier.
+        bundel_name:
+          type: string
+          nullable: true
+          description: Owning application identifier.  
+
+    DependencyReference:
+      type: object
+      additionalProperties: false
+      required: [source, dag_id, task_ids]
+      properties:
+        source:
+          $ref: '#/components/schemas/Source'
+        dag_id:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 250
+          description: |
+            Referenced DAG identifier. For downstream references, null
+            indicates tasks in the containing DAG. For upstream references,
+            null indicates that no explicit upstream DAG is recorded.
+          example: child_dag_1
+        task_ids:
+          type: array
+          uniqueItems: true
+          description: |
+            Referenced task identifiers. An empty array with a non-null
+            dag_id represents a DAG-level dependency.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 250
+          example: [end]
+        dags_ids:
+          type: array
+          uniqueItems: true
+          description: |
+            Referenced task identifiers. An empty array with a non-null
+            dag_id represents a DAG-level dependency.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 250
+          example: [end]
+
+    DagRun:
+      type: object
+      additionalProperties: false
+      required:
+        - source
+        - dag_id
+        - criticality
+        - business_unit
+        - run_id
+        - state
+        - logical_date
+        - start_date
+        - end_date
+        - elapsed_time
+        - business_date
+        - next_run
+      properties:
+        source:
+          $ref: '#/components/schemas/Source'
+        business_unit:
+          $ref: '#/components/schemas/BusinessUnit'
+        dag_id:
+          $ref: '#/components/schemas/DagId'
+        task_id:
+          $ref: '#/components/schemas/TaskId'
+        task_status:
+          $ref: '#/components/schemas/TaskState'
+        run_id:
+          $ref: '#/components/schemas/DagRunId'
+        state:
+          $ref: '#/components/schemas/DagRunState'
+        criticality:
+          $ref: '#/components/schemas/Criticality'
+        logical_date:
+          type: string
+          format: date-time
+          description: |
+            Airflow logical date identifying the run's scheduling context;
+            this is not necessarily the actual start time.
+          example: '2026-10-02T10:30:37.678755+00:00'
+        start_date:
+          type: string
+          format: date-time
+          nullable: true
+          description: Actual start timestamp; null before execution starts.
+          example: '2026-10-02T06:30:37.741408-04:00'
+        end_date:
+          type: string
+          format: date-time
+          nullable: true
+          description: Actual completion timestamp; null until completed.
+          example: '2026-10-02T06:31:09.378788-04:00'
+        elapsed_time:
+          type: string
+          nullable: true
+          pattern: '^[0-9]{2,}:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?$'
+          description: |
+            Completed run duration in HH:MM:SS with optional fractional
+            seconds. Hours may exceed 23. Null until both timestamps exist.
+          example: '00:00:31.637380'
+        business_date:
+          type: string
+          format: date
+          nullable: true
+          description: Normalized business date; null when unavailable.
+          example: '2026-10-02'
+        next_run:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            Next scheduled run timestamp reported by the source at collection
+            time; not inferred from historical run IDs. Null if unavailable.
+          example: '2026-11-05T15:15:00-05:00'
+
+    DagHistoryRun:
+      type: object
+      additionalProperties: false
+      required:
+        - criticality
+        - run_id
+        - state
+        - start_date
+        - end_date
+        - elapsed_time
+      properties:
+        run_id:
+          $ref: '#/components/schemas/DagRunId'
+        state:
+          $ref: '#/components/schemas/DagRunState'
+        start_date:
+          type: string
+          format: date-time
+          nullable: true
+          description: Actual start timestamp; null before execution starts.
+          example: '2026-10-02T06:30:37.741408-04:00'
+        end_date:
+          type: string
+          format: date-time
+          nullable: true
+          description: Actual completion timestamp; null until completed.
+          example: '2026-10-02T06:31:09.378788-04:00'
+        elapsed_time:
+          type: string
+          nullable: true
+          pattern: '^[0-9]{2,}:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?$'
+          description: |
+            Completed run duration in HH:MM:SS with optional fractional
+            seconds. Hours may exceed 23. Null until both timestamps exist.
+          example: '00:00:31.637380'
+
+    DagSearchItem:
+      allOf:
+        - type: object
+          required: [latest_run]
+          properties:
+            latest_run:
+              type: object
+              nullable: true
+              description: Latest run, or null when the DAG has no runs.
+              allOf:
+                - $ref: '#/components/schemas/DagRun'
+
+    DagSearchResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DagRun'
+        total_count:
+            $ref: '#/components/schemas/TotalCount'
+
+    DagRunHistoryResponse:
+      type: array
+      additionalProperties: false
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          description: Unique DAG runs; task-level history is not included.
+          items:
+            $ref: '#/components/schemas/DagHistoryRun'
+
+    TaskDetails:
+      type: object
+      additionalProperties: false
+      required:
+        - source
+        - task_id
+        - task_status
+        - configuration
+      properties:
+        source:
+          $ref: '#/components/schemas/Source'
+        task_id:
+          $ref: '#/components/schemas/TaskId'
+        task_status:
+          $ref: '#/components/schemas/TaskState'
+        configuration:
+          $ref: '#/components/schemas/TaskConfiguration'
+        upstream:
+          type: array
+          description: |
+            Upstream dependency references. An empty array indicates no
+            upstream dependencies are recorded.
+          items:
+            $ref: '#/components/schemas/DependencyReference'
+        downstream:
+          type: array
+          description: |
+            Upstream dependency references. An empty array indicates no
+            upstream dependencies are recorded.
+          items:
+            $ref: '#/components/schemas/DependencyReference'
+        history:
+          type: array
+          description: Unique task-level history is not included.
+          items:
+            $ref: '#/components/schemas/TaskRunHistoryResponse'
+
+    TaskRunHistory:
+      type: object
+      additionalProperties: false
+      required: [source, task_id, items]
+      properties:
+        items:
+          type: array
+          description: Unique DAG runs; task-level history is not included.
+          items:
+            $ref: '#/components/schemas/TaskRunHistoryResponse'
+
+    TaskRunHistoryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - run_id
+        - state
+        - start_date
+        - end_date
+        - elapsed_time
+      properties:
+        run_id:
+          $ref: '#/components/schemas/TaskRunId'
+        state:
+          $ref: '#/components/schemas/TaskState'
+        logical_date:
+          type: string
+          format: date-time
+          description: |
+            Airflow logical date identifying the run's scheduling context;
+            this is not necessarily the actual start time.
+          example: '2026-10-02T10:30:37.678755+00:00'
+        start_date:
+          type: string
+          format: date-time
+          nullable: true
+          description: Actual start timestamp; null before execution starts.
+          example: '2026-10-02T06:30:37.741408-04:00'
+        end_date:
+          type: string
+          format: date-time
+          nullable: true
+          description: Actual completion timestamp; null until completed.
+          example: '2026-10-02T06:31:09.378788-04:00'
+        elapsed_time:
+          type: string
+          nullable: true
+          pattern: '^[0-9]{2,}:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?$'
+          description: |
+            Completed run duration in HH:MM:SS with optional fractional
+            seconds. Hours may exceed 23. Null until both timestamps exist.
+          example: '00:00:31.637380'         
+
+    TaskExecution:
+      type: object
+      additionalProperties: false
+      required: [state, start_date, end_date,duration]
+      properties:
+        state:
+          $ref: '#/components/schemas/TaskState'
+        start_date:
+          type: string
+          format: date-time
+          nullable: true
+          description: Actual task start timestamp, or null before execution.
+          example: '2026-10-02T06:30:50.321667-04:00'
+        end_date:
+          type: string
+          format: date-time
+          nullable: true
+          description: Actual task completion timestamp, or null until completed.
+          example: '2026-10-02T06:30:54.645692-04:00'
+        duration:
+          type: string
+          format: time
+          nullable: true
+          pattern: '^[0-9]{2,}:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?$'
+          description: |
+            Completed run duration in HH:MM:SS with optional fractional
+            seconds. Hours may exceed 23. Null until both timestamps exist.
+          example: '00:00:31.637380'
+
+    TaskConfiguration:
+      type: object
+      additionalProperties: false
+      description: |
+        Source configuration visible to the caller. Sensitive values must
+        be redacted. Missing or redacted configuration values may be null.
+      required: [command, profile, hostname, task_type, timeout_seconds]
+      properties:
+        owner:
+          type: string
+          nullable: true
+          example: 'fpprudu'
+        description:
+          type: string
+          nullable: true
+          example: 'Meaning full description'
+        category:
+          type: string
+          nullable: true
+          example: 'ETL'
+        command:
+          type: string
+          nullable: true
+          example: 'fmtwrp_main.ksh -j ${AUTO_JOB_NAME} -r 1'
+        profile:
+          type: string
+          nullable: true
+          example: /etldv/fpccmu/env/rpa/fpccmurpa_env.ksh
+        hostname:
+          type: string
+          nullable: true
+          example: fdip-fmwk01
+        task_type:
+          type: string
+          nullable: true
+          description: Operator class or source-specific task type.
+          example: NexusSsmRunCommandOperator
+        citicalPath:
+          type: string
+          nullable: true
+          example: Y
+        slo:
+          type: string
+          nullable: true
+          example: 23:01
+        severity:
+          type: string
+          nullable: true
+          example: 4M
+        supportGroup:
+          type: string
+          nullable: true
+          example: fio_prdsvcs_perform
+        runTime:
+          type: integer
+          format: int64
+          minimum: 0
+          nullable: true
+          example: 3600
+
+    Task:
+      type: object
+      additionalProperties: false
+      required:
+        - source
+        - task_id
+        - map_index
+        - owner
+        - comment
+        - execution
+        - configuration
+        - hierarchy_level
+      properties:
+        source:
+          $ref: '#/components/schemas/Source'
+        task_id:
+          type: string
+          minLength: 1
+          maxLength: 250
+          example: trigger_child_1
+        map_index:
+          type: integer
+          format: int32
+          minimum: -1
+          description: |
+            Airflow mapped-task index. -1 represents an unmapped task or an
+            unexpanded mapped task.
+          example: -1
+        owner:
+          type: string
+          nullable: true
+          example: fpcmdbuu
+        comment:
+          type: string
+          nullable: true
+          example: Parent DAG - Main task
+        execution:
+          $ref: '#/components/schemas/TaskExecution'
+        configuration:
+          $ref: '#/components/schemas/TaskConfiguration'
+        hierarchy_level:
+          type: integer
+          format: int32
+          minimum: 1
+          nullable: true
+          description: One-based graph level, or null when not computed.
+          example: 2
+
+    DagRunTasksResponse:
+      type: object
+      additionalProperties: false
+      required: [source, dag_id, dag_run_id, items, pagination]
+      properties:
+        source:
+          $ref: '#/components/schemas/Source'
+        dag_id:
+          $ref: '#/components/schemas/DagId'
+        dag_run_id:
+          $ref: '#/components/schemas/DagRunId'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Task'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    DagRunTasksDetails:
+      type: object
+      additionalProperties: false
+      required: [source, dag_id, dag_run_id, items, pagination]
+      properties:
+        source:
+          $ref: '#/components/schemas/Source'
+        dag_id:
+          $ref: '#/components/schemas/DagId'
+        dag_run_id:
+          $ref: '#/components/schemas/DagRunId'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DagTaskList'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    DagTaskList:
+      type: object
+      additionalProperties: false
+      required:
+        - source
+        - task_id
+        - map_index
+        - owner
+        - comment
+        - execution
+        - hierarchy_level
+      properties:
+        source:
+          $ref: '#/components/schemas/Source'
+        task_id:
+          type: string
+          minLength: 1
+          maxLength: 250
+          example: trigger_child_1
+        map_index:
+          type: integer
+          format: int32
+          minimum: -1
+          description: |
+            Airflow mapped-task index. -1 represents an unmapped task or an
+            unexpanded mapped task.
+          example: -1
+        owner:
+          type: string
+          nullable: true
+          example: fpcmdbuu
+        comment:
+          type: string
+          nullable: true
+          example: Parent DAG - Main task
+        execution:
+          $ref: '#/components/schemas/TaskExecution'
+        hierarchy_level:
+          type: integer
+          format: int32
+          minimum: 1
+          nullable: true
+          description: One-based graph level, or null when not computed.
+          example: 2
+
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          enum:
+            - BAD_REQUEST
+            - UNAUTHORIZED
+            - FORBIDDEN
+            - DAG_NOT_FOUND
+            - DAG_RUN_NOT_FOUND
+            - SERVICE_UNAVAILABLE
+            - INTERNAL_SERVER_ERROR
+          example: BAD_REQUEST
+        message:
+          type: string
+          minLength: 1
+          description: Human-readable error message without sensitive details.
+          example: Request validation failed.
+        request_id:
+          type: string
+          minLength: 1
+          description: Correlation identifier for troubleshooting.
+          example: req-2a045ff3
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationError'
+
+    ValidationError:
+      type: object
+      additionalProperties: false
+      required: [field, message]
+      properties:
+        field:
+          type: string
+          example: page
+        message:
+          type: string
+          example: Must be an integer greater than or equal to 1.
+
+  responses:
+    BadRequest:
+      description: |
+        Invalid parameters, including malformed timestamps, unsupported states,
+        invalid pagination, missing required source or DAG context, or reversed
+        logical-date bounds.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Unauthorized:
+      description: Bearer token is missing, invalid, or expired.
+      headers:
+        WWW-Authenticate:
+          description: Bearer authentication challenge.
+          schema:
+            type: string
+          example: Bearer realm="airflow-metadata"
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Forbidden:
+      description: |
+        The authenticated caller lacks permission to access the requested
+        source, DAG, or operation.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    DagNotFound:
+      description: No DAG exists for the specified source and DAG identifier.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: DAG_NOT_FOUND
+            message: DAG not found in the specified source.
+            request_id: req-2a045ff3
+
+    DagRunNotFound:
+      description: |
+        No DAG or run exists for the specified source, DAG identifier,
+        and run identifier.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: DAG_RUN_NOT_FOUND
+            message: DAG run not found in the specified source and DAG.
+            request_id: req-2a045ff3
+
+    ServiceUnavailable:
+      description: |
+        The metadata service or a required upstream dependency is temporarily
+        unavailable. An unavailable source is not reported as an empty result.
+      headers:
+        Retry-After:
+          description: Suggested delay in seconds before retrying.
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+          example: 30
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    InternalServerError:
+      description: An unexpected server error occurred.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
