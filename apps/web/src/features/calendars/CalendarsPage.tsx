@@ -10,6 +10,7 @@ import {
 } from "../../lib/api/client";
 import type { ApiError, SpecCalendar } from "../../lib/api/client";
 import { isActive } from "../../lib/api/proposed";
+import { todayIso } from "../../lib/dates";
 import { useAuth } from "../auth/AuthProvider";
 import { amendPath } from "../navigation/paths";
 import { useTabs } from "../navigation/TabsProvider";
@@ -20,6 +21,7 @@ import MonthGrid, { Legend } from "./MonthGrid";
 // real backend may hold older ones) gets no badge and is only listed under All.
 type Kind = "uploaded" | "migrated";
 type Filter = "all" | Kind | "inactive";
+const PAGE_SIZE = 10;
 
 const KIND_LABEL: Record<Kind, string> = {
   uploaded: "Uploaded",
@@ -54,10 +56,11 @@ function holidayCalendarOf(calendar: SpecCalendar): string {
   return calendar.holidayCalendar || "None";
 }
 
-const formatDate = (iso: string | undefined) =>
-  iso
-    ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
-    : "–";
+const formatDate = (iso: string | undefined) => {
+  if (!iso) return "–";
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : todayIso(date);
+};
 
 export default function CalendarsPage() {
   const { setTab } = useTabs();
@@ -68,6 +71,7 @@ export default function CalendarsPage() {
   const [yearChoice, setYearChoice] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState(false);
 
   const calendars = useQuery({ queryKey: ["calendars", "all"], queryFn: listCalendars });
@@ -117,6 +121,10 @@ export default function CalendarsPage() {
         (filter === "inactive" ? !isActive(calendar) : kindOf(calendar) === filter)) &&
       (calendar.calendarName ?? "").toLowerCase().includes(search.trim().toLowerCase()),
   );
+  const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageStart = (currentPage - 1) * PAGE_SIZE;
+  const pagedCalendars = visible.slice(pageStart, pageStart + PAGE_SIZE);
 
   const years = useMemo(
     () => [...new Set((dates.data ?? []).map((d) => Number(d.slice(0, 4))))].sort(),
@@ -167,7 +175,10 @@ export default function CalendarsPage() {
               className={field}
               placeholder="Calendar name"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
             />
           </div>
 
@@ -177,7 +188,10 @@ export default function CalendarsPage() {
                 key={value}
                 type="button"
                 aria-pressed={filter === value}
-                onClick={() => setFilter(value)}
+                onClick={() => {
+                  setFilter(value);
+                  setPage(1);
+                }}
                 className={`rounded-full px-3 py-1 text-xs font-medium ${
                   filter === value
                     ? "bg-slate-900 text-white"
@@ -189,8 +203,8 @@ export default function CalendarsPage() {
             ))}
           </div>
 
-          <ul className="space-y-2">
-            {visible.map((calendar) => {
+          <ul aria-label="Calendars" className="space-y-2">
+            {pagedCalendars.map((calendar) => {
               const kind = kindOf(calendar);
               const name = calendar.calendarName ?? "";
               return (
@@ -242,6 +256,34 @@ export default function CalendarsPage() {
             })}
           </ul>
 
+          {visible.length > 0 && (
+            <nav aria-label="Calendar pagination" className="space-y-2 text-sm">
+              <p className="text-xs text-slate-500">
+                Showing {pageStart + 1}–{Math.min(pageStart + PAGE_SIZE, visible.length)} of{" "}
+                {visible.length} calendars
+              </p>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={currentPage === 1}
+                  onClick={() => setPage(currentPage - 1)}
+                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <span>Page {currentPage} of {totalPages}</span>
+                <button
+                  type="button"
+                  disabled={currentPage === totalPages}
+                  onClick={() => setPage(currentPage + 1)}
+                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            </nav>
+          )}
+
           {calendars.data && calendars.data.length > 0 && visible.length === 0 && (
             <p className="rounded-md bg-slate-100 p-3 text-sm text-slate-600">
               No calendars match your search.
@@ -271,38 +313,36 @@ export default function CalendarsPage() {
                   </span>
                 )}
 
-                {(canAmend || canToggle) && (
-                  <div className="ml-auto flex flex-wrap gap-2">
-                    {canAmend && (
-                      <button
-                        type="button"
-                        disabled={!isActive(current)}
-                        title={isActive(current) ? undefined : "Activate this calendar to amend it"}
-                        onClick={() => navigate(amendPath(current.calendarName ?? ""))}
-                        className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40"
-                      >
-                        Amend dates
-                      </button>
-                    )}
-                    {canToggle && (
-                      <button
-                        type="button"
-                        onClick={() => setConfirming(true)}
-                        className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
-                      >
-                        {isActive(current) ? "Deactivate" : "Activate"}
-                      </button>
-                    )}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  disabled={exportCalendar.isPending}
-                  onClick={() => exportCalendar.mutate(current.calendarName ?? "")}
-                  className="ml-auto rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-                >
-                  {exportCalendar.isPending ? "Preparing Excel…" : "Export all dates"}
-                </button>
+                <div className="ml-auto flex flex-wrap gap-2">
+                  {canAmend && (
+                    <button
+                      type="button"
+                      disabled={!isActive(current)}
+                      title={isActive(current) ? undefined : "Activate this calendar to amend it"}
+                      onClick={() => navigate(amendPath(current.calendarName ?? ""))}
+                      className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40"
+                    >
+                      Amend dates
+                    </button>
+                  )}
+                  {canToggle && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirming(true)}
+                      className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      {isActive(current) ? "Deactivate" : "Activate"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={exportCalendar.isPending}
+                    onClick={() => exportCalendar.mutate(current.calendarName ?? "")}
+                    className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                  >
+                    {exportCalendar.isPending ? "Preparing Excel…" : "Export all dates"}
+                  </button>
+                </div>
               </div>
 
               {exportCalendar.isError && (

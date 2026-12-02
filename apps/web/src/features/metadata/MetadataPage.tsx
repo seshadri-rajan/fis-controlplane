@@ -1,17 +1,10 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import React, { useState } from "react";
-
-import type { Dag, SearchFilters } from "./types";
-
-import { dummyData, matchesWildcard, dummyDagTaskData } from "./data";
-
-import SearchPanel from "./SearchPanel";
-
+import { searchMetadata } from "../../lib/api/metadata";
+import { toDag } from "./adapters";
 import ResultsPanel from "./ResultsPanel";
-
-// ==========================================
-// INITIAL SEARCH FILTERS
-// ==========================================
+import SearchPanel from "./SearchPanel";
+import type { Dag, SearchFilters } from "./types";
 
 const initialFilters: SearchFilters = {
   dagName: "",
@@ -20,186 +13,77 @@ const initialFilters: SearchFilters = {
   applicationId: "",
   status: "All",
   startDate: "",
-  endDate: ""
+  endDate: "",
 };
 
-// ==========================================
-// MAIN METADATA PAGE
-// ==========================================
-
 export default function MetadataPage() {
+  const [filters, setFilters] = useState<SearchFilters>(initialFilters);
+  const [filteredData, setFilteredData] = useState<Dag[]>([]);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedDag, setSelectedDag] = useState<Dag | null>(null);
+  const activeRequest = useRef<AbortController | null>(null);
 
-  // ==========================================
-  // SEARCH FILTER STATE
-  // ==========================================
+  useEffect(() => () => activeRequest.current?.abort(), []);
 
-  const [filters, setFilters] =
-    useState<SearchFilters>(initialFilters);
-
-  // ==========================================
-  // SEARCH RESULTS
-  // ==========================================
-
-  const [filteredData, setFilteredData] =
-    useState<Dag[]>([]);
-
-  const [hasSearched, setHasSearched] =
-    useState(false);
-
-  // ==========================================
-  // SELECTED DAG / DRAWER STATE
-  // ==========================================
-
-  const [selectedDag, setSelectedDag] =
-    useState<Dag | null>(null);
-
-  // ==========================================
-  // OPEN DRAWER
-  // ==========================================
-
-  const handleSelectDag = (dag: Dag) => {
-    setSelectedDag(dag);
-  };
-
-
-  // ==========================================
-  // CLOSE DRAWER
-  // ==========================================
-
-  const handleCloseDrawer = () => {
+  const handleSearch = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    setLoading(true);
+    setError(null);
+    setHasSearched(false);
     setSelectedDag(null);
-  };
-
-  // ==========================================
-  // SEARCH FUNCTION
-  // ==========================================
-
-  const handleSearch = (
-    e: React.FormEvent<HTMLFormElement>
-  ) => {
-
-    e.preventDefault();
-    // VALIDATION: At least one field is required
-    const hasSearchValue =
-      filters.dagName.trim() !== "" ||
-      filters.unitName.trim() !== "" ||
-      filters.taskName.trim() !== "" ||
-      filters.applicationId.trim() !== "";
-
-    if (!hasSearchValue) {
-      return;
+    setFilteredData([]);
+    try {
+      const results = await searchMetadata(
+        {
+          name: filters.dagName.trim(),
+          businessUnit: filters.unitName.trim(),
+          applicationId: filters.applicationId.trim(),
+        },
+        controller.signal,
+      );
+      if (!controller.signal.aborted) {
+        setFilteredData(results.map(toDag));
+        setHasSearched(true);
+      }
+    } catch (reason) {
+      if (!controller.signal.aborted) {
+        setError(reason instanceof Error ? reason.message : "Metadata search failed.");
+      }
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
     }
-    const searchValue = filters.dagName.trim();
-
-    // Select dataset based on search input
-    const sourceData: Dag[] =
-      /^task/i.test(searchValue)
-        ? dummyDagTaskData
-        : dummyData;
-
-    const results = sourceData.filter((item) => {
-
-      // DAG / TASK NAME FILTER
-      const matchesDagOrTask =
-        !searchValue ||
-        matchesWildcard(item.name, searchValue) ||
-        (
-          sourceData === dummyDagTaskData &&
-          matchesWildcard(item.dagTaskName, searchValue)
-        );
-
-      // BUSINESS UNIT FILTER
-      const matchesUnit = matchesWildcard(
-        item.businessUnit,
-        filters.unitName
-      );
-
-      // APPLICATION ID / TASK NAME FILTER
-      const matchesTask = matchesWildcard(
-        item.dagTaskName,
-        filters.taskName
-      );
-
-
-      const matchesApplicationId =
-        !filters.applicationId ||
-        String(item.applicationId ?? "").trim() ===
-        filters.applicationId.trim();
-
-      return (
-        matchesDagOrTask &&
-        matchesUnit &&
-        matchesTask &&
-        matchesApplicationId
-      );
-
-    });
-
-    setFilteredData(results);
-
-    setHasSearched(true);
-
-    setSelectedDag(null);
   };
-
-
-  // ==========================================
-  // RESET FUNCTION
-  // ==========================================
 
   const handleReset = () => {
-
-    setFilters({
-      ...initialFilters
-    });
-
+    activeRequest.current?.abort();
+    setFilters(initialFilters);
     setFilteredData([]);
-
     setHasSearched(false);
-
     setSelectedDag(null);
+    setError(null);
+    setLoading(false);
   };
 
-  // ==========================================
-  // PAGE JSX
-  // ==========================================
-
   return (
-
     <div className="min-h-screen bg-slate-50 text-slate-800">
-
       <main className="w-full p-2 md:p-2">
-
-        {/* ==================================
-            SEARCH COMPONENT
-        ================================== */}
-
-        <SearchPanel
-          filters={filters}
-          setFilters={setFilters}
-          onSearch={handleSearch}
-          onReset={handleReset}
-        />
-
-        {/* ==================================
-            RESULTS COMPONENT
-        ================================== */}
-
+        <SearchPanel filters={filters} setFilters={setFilters} onSearch={handleSearch} onReset={handleReset} />
+        {loading && <p className="mt-4 text-sm text-slate-600" role="status">Searching metadata…</p>}
+        {error && <p className="mt-4 text-sm text-red-700" role="alert">{error}</p>}
         {hasSearched && (
-
           <ResultsPanel
             filteredData={filteredData}
             selectedDag={selectedDag}
-            onSelectDag={handleSelectDag}
-            onCloseDrawer={handleCloseDrawer}
+            onSelectDag={setSelectedDag}
+            onCloseDrawer={() => setSelectedDag(null)}
           />
-
         )}
-
-
-
       </main>
-
     </div>
   );
 }

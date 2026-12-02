@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { restoreSession, login as loginRequest, logout as logoutRequest } from "../../lib/api/client";
 import type { AuthUser } from "../../lib/api/client";
-import { useApiMode } from "../api-mode/ApiModeProvider";
+import { authEnabled } from "./authConfig";
 
 type AuthValue = {
   user: AuthUser | null;
@@ -15,47 +15,45 @@ type AuthValue = {
 
 const AuthContext = createContext<AuthValue | null>(null);
 
-const LOCAL_BACKEND_USER: AuthUser = {
-  id: "local-development",
-  user_name: "local-development",
+const AUTH_DISABLED_USER: AuthUser = {
+  id: "auth-disabled",
+  user_name: "authentication-disabled",
   roles: ["ADMIN"],
 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const { mode, isLocalBackend } = useApiMode();
-
   const { data, isLoading: isSessionLoading } = useQuery({
-    queryKey: ["me", mode],
+    queryKey: ["me"],
     queryFn: restoreSession,
-    enabled: !isLocalBackend,
+    enabled: authEnabled,
     retry: false,
   });
 
   const signIn = useMutation({
     mutationFn: ({ userName, password }: { userName: string; password: string }) =>
       loginRequest(userName, password),
-    onSuccess: (user) => queryClient.setQueryData(["me", mode], user),
+    onSuccess: (user) => queryClient.setQueryData(["me"], user),
   });
 
   const signOut = useMutation({
     mutationFn: logoutRequest,
     onSuccess: () => {
-      queryClient.setQueryData(["me", mode], null);
+      queryClient.setQueryData(["me"], null);
       queryClient.removeQueries({ queryKey: ["calendars"] });
     },
   });
 
-  const user = isLocalBackend ? LOCAL_BACKEND_USER : (data ?? null);
+  const user = authEnabled ? (data ?? null) : AUTH_DISABLED_USER;
 
   const value: AuthValue = {
     user,
-    isLoading: isLocalBackend ? false : isSessionLoading,
+    isLoading: authEnabled ? isSessionLoading : false,
     signIn: async (userName, password) => {
       await signIn.mutateAsync({ userName, password });
     },
     signOut: async () => {
-      if (!isLocalBackend) await signOut.mutateAsync();
+      if (authEnabled) await signOut.mutateAsync();
     },
     // ADMIN is a superset of the other roles, matching the server-side guard.
     has: (role) => !!user && (user.roles.includes(role) || user.roles.includes("ADMIN")),

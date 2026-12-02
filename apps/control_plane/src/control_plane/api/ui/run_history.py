@@ -1,12 +1,17 @@
-"""Read-only run-history demo endpoints served by the shared backend."""
+"""Read-only run-history demo endpoints."""
 
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
-router = APIRouter(prefix="/v1/run-history", tags=["Run history"])
+from control_plane.api.auth import AUTH_RESPONSES, get_principal
+
+router = APIRouter(
+    prefix="/v1/run-history", tags=["Run history"], dependencies=[Depends(get_principal)],
+    responses=AUTH_RESPONSES,
+)
 
 
 class RunHistoryRecord(BaseModel):
@@ -58,7 +63,7 @@ def _record(
         ),
         end_date=end.isoformat(timespec="microseconds").replace("+00:00", "Z") if end else None,
         elapsed_time=elapsed,
-        business_date=now.strftime("%y%m%d"),
+        business_date=now.date().isoformat(),
     )
 
 

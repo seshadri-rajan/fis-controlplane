@@ -8,7 +8,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from openpyxl import Workbook
 from pydantic import ValidationError
 
-from calendar_service.api.middlewares.oauth_auth import AdminDep, EditorDep, get_principal
+from calendar_service.api.middlewares.oauth_auth import (
+    PrincipalDep,
+    authorize_operation,
+    get_principal,
+)
 from calendar_service.api.schemas.management import (
     CalendarDate,
     CalendarName,
@@ -121,7 +125,7 @@ async def _change_status(
     calendar_name: str,
     *,
     active: bool,
-    user: AdminDep,
+    user: PrincipalDep,
     session: SessionDep,
 ) -> CalendarResponse:
     _check_name(calendar_name)
@@ -144,7 +148,7 @@ async def _change_status(
     responses={201: {"headers": {"Location": {"schema": {"type": "string"}}}}},
 )
 async def create_calendar(
-    body: CreateCalendar, response: Response, user: EditorDep, session: SessionDep
+    body: CreateCalendar, response: Response, user: PrincipalDep, session: SessionDep
 ) -> CalendarResponse:
     _check_name(body.calendarName)
     repository = ManagedCalendarRepository(session)
@@ -201,7 +205,7 @@ async def get_calendar(
     responses={**NOT_FOUND, 409: {"model": ErrorResponse}},
 )
 async def update_calendar(
-    calendar_name: CalendarName, body: UpdateCalendar, user: AdminDep, session: SessionDep
+    calendar_name: CalendarName, body: UpdateCalendar, user: PrincipalDep, session: SessionDep
 ) -> CalendarResponse:
     if calendar_name != body.calendarName:
         raise HTTPException(400, "calendarName must match the path calendar_name.")
@@ -225,7 +229,7 @@ async def update_calendar(
     responses={**NOT_FOUND, 409: {"model": ErrorResponse}},
 )
 async def activate_calendar(
-    calendar_name: CalendarName, user: AdminDep, session: SessionDep
+    calendar_name: CalendarName, user: PrincipalDep, session: SessionDep
 ) -> CalendarResponse:
     return await _change_status(calendar_name, active=True, user=user, session=session)
 
@@ -235,7 +239,7 @@ async def activate_calendar(
     responses={**NOT_FOUND, 409: {"model": ErrorResponse}},
 )
 async def deactivate_calendar(
-    calendar_name: CalendarName, user: AdminDep, session: SessionDep
+    calendar_name: CalendarName, user: PrincipalDep, session: SessionDep
 ) -> CalendarResponse:
     return await _change_status(calendar_name, active=False, user=user, session=session)
 
@@ -250,8 +254,61 @@ async def get_dates(
     exclude_calendar: Annotated[CalendarName | None, Query(alias="excludeCalendar")] = None,
 ) -> list[CalendarDate]:
     repository = ManagedCalendarRepository(session)
-    row = await repository.get_run_dates(calendar_name, exclude_calendar);
-    return sorted(formatf_date(day) for day in row)
+    row = await repository.get_run_dates(calendar_name, exclude_calendar)
+    if row is None:
+        raise HTTPException(404, "Calendar or exclusion calendar not found.")
+    return sorted(format_date(day) for day in row)
+
+
+@router.get(
+    "/{calendar_name}/export",
+    operation_id="exportCalendarDates",
+    responses={
+        **NOT_FOUND,
+        200: {
+            "content": {
+                XLSX_MEDIA_TYPE: {
+                    "schema": {"type": "string", "format": "binary"},
+                },
+            },
+        },
+    },
+    dependencies=READ_ACCESS,
+)
+async def export_calendar_dates(calendar_name: CalendarName, session: SessionDep) -> Response:
+    row = await _find(ManagedCalendarRepository(session), calendar_name)
+    workbook = Workbook(write_only=True)
+    sheet = workbook.create_sheet("Calendar dates")
+    sheet.append(["Calendar date"])
+    for entry in sorted(row.dates, key=lambda item: item.calendar_date):
+        sheet.append([entry.calendar_date.isoformat()])
+    output = BytesIO()
+    workbook.save(output)
+    return Response(
+        content=output.getvalue(),
+        media_type=XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": f'attachment; filename="{calendar_name}.xlsx"'},
+    )
+
+
+@router.post(
+    "/upload/verify",
+    operation_id="verifyDates",
+    responses={
+        413: {"model": ErrorResponse},
+        415: {"model": ErrorResponse},
+    },
+    openapi_extra=UPLOAD_BODY,
+)
+async def verify_calendar_upload(
+    request: Request,
+    user: PrincipalDep,
+    settings: SettingsDep,
+    amend: Annotated[bool, Query()] = False,
+) -> UploadVerificationResponse:
+    if amend:
+        authorize_operation(user, settings, "verify_amendment_upload")
+    return await verify_upload(request, settings.upload_max_bytes, amend=amend)
 
 
 @router.post(
@@ -268,7 +325,7 @@ async def get_dates(
 async def upload_calendar(
     calendar_name: CalendarName,
     request: Request,
-    user: EditorDep,
+    user: PrincipalDep,
     session: SessionDep,
     settings: SettingsDep,
     create_only: Annotated[bool, Query(alias="createOnly")] = False,

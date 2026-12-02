@@ -20,7 +20,7 @@ control plane.
 
 ## What we are building
 
-Three functional deliverables. Calendar and metadata APIs share a single backend application;
+Three functional deliverables. Calendar and metadata APIs run as separate backend applications;
 the Airflow plugin has a separate deployment target.
 
 | # | Deliverable | What it does | Who runs it |
@@ -39,8 +39,8 @@ this repo — see [Rules that are not negotiable](#rules-that-are-not-negotiable
 ```
 fidility/
 ├── apps/                          Deployable applications
-│   ├── calendar_service/          FastAPI. Single backend: calendars + demo run history.
-│   ├── control_plane/             Legacy metadata scaffold; not a running service.
+│   ├── calendar_service/          FastAPI. Calendar backend.
+│   ├── control_plane/             FastAPI. Metadata backend.
 │   └── web/                       React SPA. Calendar and metadata UI.
 │
 ├── packages/                      Shared / distributable libraries
@@ -60,7 +60,8 @@ fidility/
 |---|---|
 | Logic that answers "is 2027-08-16 a run day for this rule?" | `packages/calendar_core/` |
 | An HTTP endpoint the **Airflow plugin** calls | `apps/calendar_service/src/calendar_service/api/v1/` |
-| An HTTP endpoint the **React UI** calls | `apps/calendar_service/src/calendar_service/api/ui/` |
+| An HTTP endpoint for calendar operations | `apps/calendar_service/src/calendar_service/api/v1/` |
+| An HTTP endpoint for metadata | `apps/control_plane/src/control_plane/api/ui/` |
 | A business rule or entity invariant | `apps/calendar_service/src/calendar_service/domain/` |
 | A SQL query, SQLAlchemy model or migration | `apps/calendar_service/src/calendar_service/infra/` |
 | Password hashing, API key verification | `apps/calendar_service/src/calendar_service/infra/security/` |
@@ -72,8 +73,8 @@ fidility/
 
 ## Architecture: layers and dependency direction
 
-The shared `calendar_service` backend follows clean architecture. `control_plane` remains an
-unused scaffold; no separate server is needed.
+The calendar and control-plane backends are separate applications with separate API and
+infrastructure layers.
 
 ```
       api/  ──────►  domain/  ◄──────  infra/
@@ -162,7 +163,12 @@ Development creates the SQLite schema automatically on startup. To use migration
 to point at PostgreSQL:
 
 ```powershell
-$env:CALENDAR_DB_URL = "postgresql+asyncpg://user@localhost:5432/calendar"
+$env:CALENDAR_DB_BACKEND = "postgresql"
+$env:CALENDAR_DB_HOST = "localhost"
+$env:CALENDAR_DB_PORT = "5432"
+$env:CALENDAR_DB_NAME = "calendar"
+$env:CALENDAR_DB_USER = "calendar"
+# Supply CALENDAR_DB_PASSWORD securely in the environment.
 cd apps/calendar_service
 ..\..\.venv\Scripts\python.exe -m alembic upgrade head
 ```
@@ -176,12 +182,19 @@ $env:CALENDAR_AUTH_ENABLED = "false" # local development only
 .\.venv\Scripts\python.exe -m uvicorn calendar_service.main:app --host 127.0.0.1 --port 8000
 ```
 
-Interactive API docs are at <http://127.0.0.1:8000/docs>.
-The same process serves calendar APIs and the generated demo run-history API at
-`/v1/run-history` (latest rows) and `/v1/run-history/demo` (full feed). No port-8001 service is
-needed. Run-history demo endpoints are unauthenticated and must not be exposed in production.
+In another terminal:
+
+```powershell
+$env:CONTROL_PLANE_AUTH_ENABLED = "false" # local development only
+.\.venv\Scripts\python.exe -m uvicorn control_plane.main:app --host 127.0.0.1 --port 8001
+```
+
+Interactive API docs are at <http://127.0.0.1:8000/docs> for calendars and
+<http://127.0.0.1:8001/docs> for metadata. The metadata repository is a placeholder and
+returns no records until its data source is implemented.
 For deployment and OAuth configuration, see [the calendar service README](apps/calendar_service/README.md).
-Run `npm run dev --prefix apps/web` in a second terminal and open <http://localhost:5173>.
+See also [the Control Plane README](apps/control_plane/README.md).
+Run `npm run dev --prefix apps/web` in another terminal and open <http://localhost:5173>.
 The web app uses `/v1`; paste an OAuth access token in the header when backend auth is enabled.
 The Airflow client has not been ported in this change.
 
@@ -192,6 +205,8 @@ Regenerate the backend OpenAPI artifact:
 ```powershell
 .\.venv\Scripts\python.exe apps/calendar_service/scripts/export_openapi.py
 npm run generate:api --prefix apps/web
+.\.venv\Scripts\python.exe apps/control_plane/scripts/export_openapi.py
+npm run generate:control-plane --prefix apps/web
 ```
 
 Keep the runtime contract aligned with [CalendarManagementSpec.yml](CalendarManagementSpec.yml).
@@ -223,7 +238,7 @@ See [TRACKER.md](TRACKER.md) for the full breakdown of done, pending and blocked
 |---|---|
 | `calendar_core` | Rule engine implemented, 47 tests passing. Extended rule set is **provisional** (O-28). |
 | `calendar_service` | Preview, calendar CRUD, materialisation, four-eyes gate, local authentication with RBAC, audit trail, annual rollover and the date-cliff alert. 56 tests. |
-| `control_plane` | Legacy scaffold only. Demo run-history APIs run in `calendar_service`; live ingestion remains blocked on the O-13 delivery decision. |
+| `control_plane` | Separate backend with temporary metadata repository; live ingestion remains blocked on the O-13 delivery decision. |
 | `web` | Preview, login, and calendar list/detail with dates and audit history. Editors blocked on S-13. |
 | `airflow_calendar_plugin` | Scaffolding only. Blocked on O-19. |
 

@@ -4,9 +4,8 @@ React SPA. One application serving both the Calendar Service UI and the Control 
 
 ## Why one app, not two
 
-Beyond the obvious (one build, one component library), it means the Control Plane view inherits
-the Calendar Service login. That turns **R-04** — "the control plane UI has no defined
-authentication" — from an accepted risk into a non-issue, for roughly zero extra effort.
+One build and component library serve both views. The two backend services must independently
+validate tokens; a shared UI alone does not provide API authorization.
 
 ## Layout
 
@@ -14,10 +13,9 @@ authentication" — from an accepted risk into a non-issue, for roughly zero ext
 src/
 ├── features/              Vertical slices. Most work happens here.
 │   ├── navigation/        Main navbar, route paths (BASE_PATH), calendar sub-tab context
-│   ├── home/              Home page (placeholder)
-│   ├── metadata/          Metadata page (placeholder)
+│   ├── home/              Metadata-backed Home dashboard
+│   ├── metadata/          Metadata search and detail views
 │   ├── calendars/         Create, list, detail, month grid, Calendar section (sub-tabs)
-│   ├── dag-runs/          Control plane view
 │   └── auth/              Login, password change
 ├── components/ui/         shadcn/ui primitives. Generated, rarely hand-edited.
 ├── lib/
@@ -47,8 +45,7 @@ All routes live under one prefix, `BASE_PATH` (`/controlPlane`), defined once in
 | `/controlPlane/calendar/create` | Calendar → Create tab |
 
 Older URLs (`/`, `/calendars`, `/create`, `/preview`) and unknown paths redirect to the matching new
-URL or to Home. Signing in or out lands on Home. Home and Metadata are placeholders until the host
-apps provide their content.
+URL or to Home. Signing in or out lands on Home.
 
 ## Generate the API client, do not hand-write it
 
@@ -62,9 +59,8 @@ migrated one) and amended from the Calendars list. There is no rule-based creati
 team removed it on 2026-11-06, so there is no rule form, preview or holiday-calendar picker.
 `features/calendars/README.md` describes the current flow.
 
-**Editing an existing calendar is still blocked on S-13** for the four-eyes (approval) flow. The
-amend screen applies changes directly against the mocked API until the client confirms what an
-approval actually approves.
+Calendar amendments use the Calendar Service directly; remaining approval requirements are
+tracked in the API issue list.
 
 ## Stack
 
@@ -72,9 +68,10 @@ Vite, TypeScript, TanStack Query, shadcn/ui (Radix + Tailwind).
 
 ## Deployment
 
-Served by FastAPI via `app.frontend("/", directory="dist")`. One container, no CORS configuration,
-no split-origin cookie problems with the session auth from D-01. Split it out later only if
-independent frontend releases are needed.
+Serve the built SPA with a fallback for `/controlPlane` routes and a same-origin reverse proxy:
+route `/v1/dags` and `/v1/{source}/dags/...` to the Control Plane and calendar requests to
+the Calendar Service. Configure backend authentication and the UI sign-in integration before
+production; the current UI does not obtain OAuth access tokens.
 
 ## Running
 
@@ -82,14 +79,22 @@ independent frontend releases are needed.
 npm install
 npm run dev
 npm run build
+npm run test:metadata
 ```
 
-In development, the navbar's **API mode** selector switches between **Mock** and
-**Local backend**. Mock mode uses MSW and the demo login. Local backend mode stops MSW, proxies
-all `/v1` APIs, including calendars and run history, to the single backend at
-`http://127.0.0.1:8000`. Start `calendar_service.main:app`; keep authentication disabled with
-`CALENDAR_AUTH_ENABLED=false`. This mode is local-development only and grants the local UI an
-ADMIN identity. Run history is generated demo data; metadata is not available from the backend.
+The UI always calls the backend APIs. The Vite dev server proxies calendar APIs to
+`http://127.0.0.1:8000` and metadata APIs to `http://127.0.0.1:8001`; start both services.
+Metadata currently uses an empty temporary repository until a data source is connected.
+
+`VITE_AUTH_ENABLED` is a frontend build-time setting, read from `apps/web/.env` or the process
+environment. It defaults to `false` in every environment: the UI bypasses login, displays a
+warning, and uses an ADMIN identity. Set it to `true` and restart Vite or rebuild to enable
+the login screen. In development it uses the frontend-only demo login described in
+`features/auth/README.md`; it supplies no backend token. Only `true` and `false` are accepted.
+This setting does not change `CALENDAR_AUTH_ENABLED` or `CONTROL_PLANE_AUTH_ENABLED`. When
+either backend enables authentication, it still requires a valid access token. Production login
+is unavailable until Entra sign-in is implemented; the demo login never calls `/v1/login`.
+Never rely on the UI bypass or frontend role checks to secure production APIs.
 
 SSO through the Control Plane and AD-group-based Admin/View authorization remain deferred to the
 final phase; application-level user management is out of scope.

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 
 import { formatAgo, formatBusinessDate, formatClock, formatDuration } from "./format";
 import StatusBadge, { STATE_META } from "./StatusBadge";
-import { durationOf, hasResultButNoStart, isCurrentTask } from "./runModel";
+import { durationOf, hasResultButNoStart } from "./runModel";
 import type { DagRow, Run, SortMode, StateKey } from "./runModel";
 
 const PAGE = 25;
@@ -36,7 +36,7 @@ function Sparkline({ runs, now }: { runs: Run[]; now: number }) {
 
 function TaskLines({ row, now }: { row: DagRow; now: number }) {
   if (row.tasks.length === 0) {
-    return <p className="px-2 py-3 text-sm text-slate-500">No task runs have been reported for this DAG.</p>;
+    return <p className="px-2 py-3 text-sm text-slate-500">No task runs are available for this DAG.</p>;
   }
   return (
     <div className="px-2 py-3">
@@ -59,11 +59,6 @@ function TaskLines({ row, now }: { row: DagRow; now: number }) {
               </td>
               <td className="py-1.5 pr-4 tabular-nums text-slate-600">
                 {task.startMs === null ? (hasResultButNoStart(task) ? "No time reported" : "Not started") : formatClock(task.startMs, now)}
-                {!isCurrentTask(row, task) && (
-                  <span className="ml-1.5 text-slate-400" title="This task hasn't run since an earlier DAG run">
-                    (earlier run)
-                  </span>
-                )}
               </td>
               <td className="py-1.5 tabular-nums text-slate-600">{formatDuration(durationOf(task, now))}</td>
             </tr>
@@ -238,8 +233,8 @@ export default function DagTable({
                         )}
                       </td>
                       <td className="px-3 py-2.5">
-                        {row.source ? (
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-700">{row.source}</span>
+                        {row.businessUnit ? (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-700">{row.businessUnit}</span>
                         ) : (
                           "–"
                         )}

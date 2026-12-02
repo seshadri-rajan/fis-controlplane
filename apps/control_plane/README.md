@@ -1,41 +1,88 @@
 # control_plane
 
-Legacy scaffold for the read-only view of DAG runs across Business Units. The backend is now
-one application: `calendar_service.main:app` serves both calendar and run-history APIs.
-This scaffold is not a separate running service and is not required in the pip installation.
-Airflow listeners are not yet connected; the current run-history endpoints return demo data only.
+Independent FastAPI backend for DAG and task metadata. The Calendar Service runs
+separately. Airflow listeners and the metadata database are not yet connected.
 
-## Current demo API
+## Run locally
 
-The read-only `GET /v1/run-history` endpoint returns the latest generated demo record per
-source/type/DAG/task. `GET /v1/run-history/demo` returns the complete generated demo feed.
-Neither endpoint reads persisted data; live ingestion and persistence are not implemented.
-These unauthenticated demo endpoints are for local development only and must not be exposed as a
-production service.
-
-From the repository root, after installing dependencies, start the shared backend:
+After installing the root `requirements.txt` or running `uv sync`, start both services in separate
+terminals from the repository root:
 
 ```powershell
-python.exe -m uvicorn calendar_service.main:app --host 127.0.0.1 --port 8000
+$env:CALENDAR_AUTH_ENABLED = "false"
+.\.venv\Scripts\python.exe -m uvicorn calendar_service.main:app --host 127.0.0.1 --port 8000
 ```
 
-OpenAPI docs are at <http://127.0.0.1:8000/docs>. The web app's Local Backend mode sends all
-`/v1` requests to this application. See [backend setup](../calendar_service/README.md).
+```powershell
+$env:CONTROL_PLANE_AUTH_ENABLED = "false"
+.\.venv\Scripts\python.exe -m uvicorn control_plane.main:app --host 127.0.0.1 --port 8001
+```
+
+Control Plane API docs are at <http://127.0.0.1:8001/docs>. The web development server routes
+calendar requests to port 8000 and metadata requests to port 8001. Production
+deployments must configure their reverse proxy equivalently.
+
+After changing the API, export the schema and regenerate the web types from the repository root:
+`.\.venv\Scripts\python.exe apps\control_plane\scripts\export_openapi.py`, then
+`npm run generate:control-plane --prefix apps\web`.
+
+## Metadata API
+
+- `GET /v1/dags`
+- `GET /v1/{source}/dags/{dag_id}`
+- `GET /v1/{source}/dags/{dag_id}/tasks/{task_id}`
+
+Search items are `DagRun` objects, and the repository supplies both the items and their counts.
+The search `total_count` includes a `success` count. Embedded DAG task lists include either
+`total_records` or the existing `pagination` object; when both are supplied, the counts must match.
+Absent count fields are returned as `null`. The UI reports when only some tasks are shown.
+For a DAG without a run, `run_id`, `state`, and `logical_date` are `null`; other run fields may
+also be `null`. DAG history includes the required spec-defined `criticality` string.
+Task details include their run history in the response. DAG details embed the available task list;
+the temporary UI shows that list only for its associated run. The temporary repository returns
+empty search results and `404` for detail lookups; it does not query an Airflow metadata database.
+
+Metadata authentication is disabled by default for local development only. To validate access
+tokens, set `CONTROL_PLANE_AUTH_ENABLED=true`, `CONTROL_PLANE_OAUTH_ISSUER`,
+`CONTROL_PLANE_OAUTH_AUDIENCE`, and `CONTROL_PLANE_OAUTH_JWKS_URL` (HTTPS). Optionally set
+`CONTROL_PLANE_OAUTH_ALGORITHM` (default `RS256`). For opaque tokens, set
+`CONTROL_PLANE_OAUTH_MODE=introspection` and configure `CONTROL_PLANE_OAUTH_INTROSPECTION_URL`,
+`CONTROL_PLANE_OAUTH_CLIENT_ID`, and `CONTROL_PLANE_OAUTH_CLIENT_SECRET`. Both backends need
+compatible provider and audience configuration when sharing tokens. Metadata endpoints default
+to allowing any valid token; source-level authorization remains undefined.
+
+`CONTROL_PLANE_OAUTH_ROLE_CLAIM` (default `roles`) and `CONTROL_PLANE_OAUTH_ROLE_MAP`
+map provider role values to `VIEWER`, `EDITOR`, or `ADMIN`, using the same format as the
+Calendar Service. `CONTROL_PLANE_ACCESS_POLICIES` is a JSON object mapping operations below
+to `"any"` or a non-empty list of allowed mapped roles. Omitted operations default to `"any"`;
+invalid operation names, roles, and empty lists prevent startup. A listed role is required
+exactly: `ADMIN` is not implicitly included. For example:
+
+```dotenv
+CONTROL_PLANE_ACCESS_POLICIES='{"search_dags":["VIEWER","EDITOR","ADMIN"],"get_dag_details":["ADMIN"]}'
+```
+
+| Operation | Endpoint |
+|---|---|
+| `search_dags` | GET `/v1/dags` |
+| `get_dag_details` | GET `/v1/{source}/dags/{dag_id}` |
+| `get_task_details` | GET `/v1/{source}/dags/{dag_id}/tasks/{task_id}` |
+
+When authentication is disabled, all policies are bypassed for local development; `/health`
+is always public. These operation policies do not restrict access to individual sources. For
+Microsoft Entra ID, use the API access-token issuer, audience and tenant JWKS endpoint, and
+map assigned app-role values to the three application roles. These policies check mapped
+`roles`, not delegated `scp` scopes; the web login does not yet obtain Entra tokens.
 
 ## Layered structure
 
-The unused scaffold retains the original proposed layering. Active run-history code is in
-`apps/calendar_service/src/calendar_service/api/v1/run_history.py`:
+The active read-only endpoints and temporary repository are in this application:
 
 ```
 src/control_plane/
-├── api/
-│   ├── ingest/     Listener endpoint. Write path from BU Airflow.
-│   └── ui/         Read path for the React SPA.
-├── domain/
-├── infra/
-│   └── database/   Schema per BU (O-15)
-└── config/
+├── api/ui/         Metadata routes
+├── infra/          Metadata service and temporary repository
+└── config/         Control Plane settings
 ```
 
 ## The decision required before live ingestion is built
@@ -61,5 +108,4 @@ app is scheduled to be built last.
 - **O-16** Airflow version. `dag_tag` and `dag_owner_attributes` are internal Airflow tables with
   no stability guarantee across versions.
 - **O-17** Thirty-day retention versus "archival managed by Fidelity" — no owner for the purge job.
-- **R-04** No authentication is currently defined for this UI. Mitigated by serving it from the
-  single React app so it inherits the Calendar Service session.
+- **R-04** Source-level authorization is not yet defined.

@@ -381,7 +381,8 @@ carry only JSON-serialisable state — the calendar name, nothing more.
 
 | Variable | Default | Notes |
 |---|---|---|
-| `CALENDAR_DB_URL` | SQLite file | PostgreSQL in deployment |
+| `CALENDAR_DB_BACKEND`, `CALENDAR_DB_NAME` | Required | Select SQLite and its path, or PostgreSQL and its database name |
+| `CALENDAR_DB_HOST`, `CALENDAR_DB_PORT`, `CALENDAR_DB_USER`, `CALENDAR_DB_PASSWORD` | Required for PostgreSQL | Provide the password securely; the service builds the URL |
 | `CALENDAR_APPROVAL_REQUIRED` | `false` | The four-eyes gate (D-10) |
 | `CALENDAR_SESSION_SECRET` | empty | **Must be set before deployment** (O-33) |
 | `CALENDAR_SESSION_IDLE_MINUTES` | 30 | |

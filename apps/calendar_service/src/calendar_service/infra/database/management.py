@@ -22,6 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, selectinload
 from sqlalchemy.sql import Select
 
+from calendar_service.config.settings import get_settings
+
 from .models import PkType
 
 
@@ -118,7 +120,7 @@ class ManagedCalendarRepository:
     async def get_run_dates(self, run_calendar: str, exclude_calendar: str) -> list[date]:
         """Return the dates produced by the database's get_run_dates function."""
         rows = await self.session.scalars(
-            text("SELECT * FROM controlplane.get_run_dates(:run_calendar, :exclude_calendar)"),
+            text(f"SELECT * FROM {function}(:run_calendar, :exclude_calendar)"),
             {"run_calendar": run_calendar, "exclude_calendar": exclude_calendar},
         )
         return list(rows)

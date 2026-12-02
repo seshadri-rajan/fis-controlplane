@@ -1,6 +1,6 @@
 # API spec issues tracker
 
-Living list of problems, gaps and open questions in `CalendarManagementSpec.yml`, and in the run-history sample files under `req-details/dag-history/`, that block or affect the UI. Send open items to the backend team and update this file as answers arrive.
+Living list of problems, gaps and open questions in `CalendarManagementSpec.yml`, the Control Plane metadata API contract, and the run-history sample files under `req-details/dag-history/`, that block or affect the UI. Send open items to the backend team and update this file as answers arrive.
 
 **How to maintain**
 - Add new items at the end with the next `API-nnn` ID. Never renumber; IDs are referenced from code comments.
@@ -17,7 +17,7 @@ Requirement references (`RECORD.md`, v2 requirements) point at this repo.
 | [API-001](#api-001-login-token-delivery-is-undefined) | High | Open | Login token delivery undefined | `Authorization` response header |
 | [API-002](#api-002-login-requires-a-bearer-token-to-obtain-a-bearer-token) | Medium | Open | Login itself requires a bearer token | Not sent |
 | [API-003](#api-003-no-logout-session-restore-or-expiry-contract) | Medium | Open | No logout, `/me` or expiry contract | Client-side session |
-| [API-004](#api-004-date-format-contradicts-itself) | High | Open | `DD-MM-YYYY` vs `YYYY-MM-DD` | `YYYY-MM-DD` |
+| [API-004](#api-004-date-format-contradicts-itself) | High | Resolved | `DD-MM-YYYY` vs `YYYY-MM-DD` | `YYYY-MM-DD` |
 | [API-005](#api-005-holidaycalendar-is-required-but-has-no-source) | High | Open | `holidayCalendar` required, no list/default | Uploads send `""`; the holiday dropdown is unused since rule-based create was removed (2026-11-06) |
 | [API-006](#api-006-no-way-to-list-or-create-autosys-migrated-calendars) | High | Open | Autosys migration flow undefined | `GET /calendars?migrated=true` |
 | [API-007](#api-007-new-calendar-from-a-file-takes-two-non-atomic-calls) | Medium | Resolved | Create-from-file is two calls | One create-only multipart upload |
@@ -40,14 +40,17 @@ Requirement references (`RECORD.md`, v2 requirements) point at this repo.
 | [API-024](#api-024-no-way-to-list-calendars-created-by-upload-and-the-uploaded-flag-is-ambiguous) | Medium | Open | No `uploaded` filter; flag ambiguous | Filtered on the client |
 | [API-025](#api-025-backend-audit-is-internal-no-ui-history-by-design) | Low | Resolved | No user-facing audit history | Actions logged server-side; no audit view |
 | [API-026](#api-026-calendar-lifecycle-and-inactive-upload-enforcement) | High | Open | Inactive upload enforcement and lifecycle semantics | `status` + ADMIN-only lifecycle endpoints implemented; upload enforcement pending |
-| [API-027](#api-027-dates-before-today-must-be-read-only-but-nothing-enforces-it) | High | Open | Past dates must be read-only | Locked in the UI; mock enforces; browser-local "today" |
+| [API-027](#api-027-dates-before-today-must-be-read-only-but-nothing-enforces-it) | High | Open | Past dates must be read-only | Locked in the UI using browser-local "today" |
 | [API-028](#api-028-update-is-replace-all-and-its-contract-contradicts-itself) | Medium | Open | `update` is replace-all, `calendarName` contradiction | Read-modify-write with every field echoed |
-| [API-029](#api-029-no-live-run-history-contract-and-sample-files-are-invalid-json) | High | Open | No live run-history contract; sample files aren't valid JSON | Local demo API serves generated fixture data |
+| [API-029](#api-029-no-live-run-history-contract-and-sample-files-are-invalid-json) | High | Open | No live run-history contract; sample files aren't valid JSON | Home uses metadata APIs; the repository is not connected |
 | [API-030](#api-030-run-identity-and-live-feed-semantics-remain-undefined) | High | Open | No run id or live-feed identity semantics | Demo latest selection by source/type/DAG/task |
 | [API-031](#api-031-run-states-confirm-the-airflow-list-is-what-the-feed-sends) | Low | Open | Confirm the Airflow state list is what the feed sends | Airflow names; unknown states shown as "Other" with the feed's text |
 | [API-032](#api-032-nothing-tells-a-stale-dashboard-from-a-quiet-one) | Medium | Open | No freshness signal per business unit | "Updated" time + a non-authoritative note |
 | [API-033](#api-033-calendar-yaml-contracts-have-drifted) | High | Open | Runtime and frontend calendar YAML contracts differ | Backend/root YAML vs frontend `req-details` YAML |
 | [API-034](#api-034-execution-report-csv-contract-is-undefined) | High | Open | Execution-report CSV contract is undefined | Calendar Excel export exists; report fields/trigger unknown |
+| [API-035](#api-035-metadata-search-and-detail-contract-gaps) | High | Open | Metadata search and history contract gaps | Separate substring searches; DAG-scoped details |
+| [API-036](#api-036-postgresql-calendar-date-function-is-not-provisioned) | High | Open | PostgreSQL date function not provisioned | SQLite computes date exclusions locally |
+| [API-037](#api-037-web-login-does-not-obtain-oauth-access-tokens) | High | Open | Web login does not obtain OAuth access tokens | Backend token validation is independently configurable |
 
 ---
 
@@ -58,7 +61,7 @@ Requirement references (`RECORD.md`, v2 requirements) point at this repo.
 - **Spec:** `POST /login` description says it returns "an access token", but the 200 response schema is only `User` (no token field). No response header for a token is declared either (only `Cache-Control`).
 - **Impact:** The UI cannot authenticate any later call until it knows where the token is.
 - **Ask:** Where is the token delivered: response body field, `Authorization` response header, or `Set-Cookie`? What is its format (JWT?) and lifetime?
-- **UI assumption:** `Authorization: Bearer <token>` response header. Isolated to `login()` in `apps/web/src/lib/api/client.ts` and the login handler in `apps/web/src/lib/api/mocks/handlers.ts`.
+- **UI assumption:** Real OAuth login is not implemented; the frontend-only development demo login does not obtain a token, and the backend has no login endpoint.
 
 ### API-002: Login requires a bearer token to obtain a bearer token
 - **Severity / status:** Medium · Open · raised 2026-11-04
@@ -89,14 +92,10 @@ Requirement references (`RECORD.md`, v2 requirements) point at this repo.
 ## Calendar data and creation
 
 ### API-004: Date format contradicts itself
-- **Severity / status:** High · Open · raised 2026-11-04
-- **Spec:**
-  - `CalendarDate`: `description: "...DD-MM-YYYY format"`, `example: '25-12-2027'`, but `pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'` (YYYY-MM-DD).
-  - `CalendarDates` examples are `DD-MM-YYYY`; the `getCalendarDates` response example and `ValidationError` example use `YYYY-MM-DD`.
-  - `info.description` says `DD-MM-YYYY`; the `upload` endpoint says ISO 8601 `YYYY-MM-DD`.
-- **Impact:** The same field has two incompatible formats; every date read or written is at risk.
-- **Ask:** Confirm the wire format (we assume `YYYY-MM-DD`) for JSON bodies, responses and CSV, and correct the descriptions and examples.
-- **UI assumption:** Strict `YYYY-MM-DD` everywhere (`apps/web/src/lib/api/parseDatesCsv.ts`).
+- **Severity / status:** High · Resolved · raised 2026-11-04
+- **Issue:** Calendar date descriptions, examples, and patterns previously conflicted between `DD-MM-YYYY` and `YYYY-MM-DD`.
+- **Decision:** Dates use `YYYY-MM-DD` throughout, confirmed 2026-11-29. Timestamps retain their time and timezone.
+- **Resolution:** Calendar specifications, client updates, mock validation, and date displays use `YYYY-MM-DD`. Legacy run-feed dates remain accepted and normalized for display.
 
 ### API-005: `holidayCalendar` is required but has no source
 - **Severity / status:** High · Open · raised 2026-11-05
@@ -133,6 +132,10 @@ Requirement references (`RECORD.md`, v2 requirements) point at this repo.
 - **Requirement / decision:** The requirements document specifies `DD-MM-YYYY` for upload workbooks, while the later explicit rule requires `YYYY-MM-DD` for all Excel exports. To keep downloaded workbooks consistent, the upload template and its corresponding upload input now use `YYYY-MM-DD`.
 - **Runtime behavior:** The UI calls `POST /calendars/upload/verify` before saving. The backend returns each row's original value, normalized date when valid, `valid` flag, and errors. The UI displays those results without parsing the workbook. The final upload endpoint repeats validation, accepts `.xlsx` only, and rejects past, malformed, duplicate, or out-of-horizon dates. Backend upload-created names use the same 70-character alphanumeric rule as calendar creation. The upload template and all-dates Excel export use `YYYY-MM-DD`.
 - **YAML:** Both YAML copies document `verifyDates`, `YYYY-MM-DD` workbook uploads, and ISO-formatted all-dates export.
+- **Heading decision (2026-12-01):** Workbook uploads accept `Calendar date` or `date`, case-insensitively, in both backend and mock validation. Templates and exports retain `Calendar date`.
+- **Empty columns (2026-12-01):** Backend verification ignores empty formatted columns instead of treating Excel's stored worksheet width as extra data. Populated extra columns remain invalid.
+- **Native dates (2026-12-01):** Native Excel date cells are accepted regardless of display format and normalized to `YYYY-MM-DD` for verification and saving. Text values must still use `YYYY-MM-DD`. Backend and mock verification follow the same rule.
+- **Export round trip (2026-12-02):** Verification calculates missing worksheet dimensions in exported workbooks before applying the existing limits. Exported files no longer raise an unexpected server error; normal date and year restrictions still apply.
 - **Remaining gap:** The UI also offers already-uploaded calendars as targets under “Upload dates,” beyond the new and migrated options named by the requirement.
 - **Next step:** Confirm whether already-uploaded calendars should remain a separate upload target or be managed only through Amend.
 
@@ -215,7 +218,7 @@ Requirement references (`RECORD.md`, v2 requirements) point at this repo.
 - `getUsers` filter `status` is a free string ("active/inactvie"), and `id` is `string` while `UserId` is a `uuid`.
 - `info.description` and several descriptions repeat "******" in place of the header example.
 - `UserRole` description omits APPROVER and UPLOADER (see API-012).
-- `CalendarDate`: `format: date` and a pattern together with a `DD-MM-YYYY` description (see API-004).
+- The earlier `CalendarDate` description conflicted with its ISO pattern; corrected under API-004.
 
 ### API-019: Deployment origin and CORS
 - **Severity / status:** Low · Open · raised 2026-11-05
@@ -292,7 +295,7 @@ Requirement references (`RECORD.md`, v2 requirements) point at this repo.
   2. Should upload to an inactive calendar be rejected, and should the requirement be enforced server-side?
   3. **Resolved:** Section 8.5 excludes four-eyes approval for upload/amend/activate/deactivate. Status changes are backend-audited; audit history is not shown in the UI (API-025).
   4. Can an inactive calendar be deleted?
-- **UI assumption:** Calendars list: an "Inactive" badge and filter chip, Amend disabled, and Activate/Deactivate (ADMIN only, with a confirmation) in the detail. Upload dates leaves inactive calendars out of its dropdown and says how many were left out. Mocked in `apps/web/src/lib/api/mocks/handlers.ts`.
+- **UI assumption:** Calendars list: an "Inactive" badge and filter chip, Amend disabled, and Activate/Deactivate (ADMIN only, with a confirmation) in the detail. Upload dates leaves inactive calendars out of its dropdown and says how many were left out.
 
 ### API-027: Dates before today must be read-only, but nothing enforces it
 - **Severity / status:** High · Open · raised 2026-11-11
@@ -304,7 +307,7 @@ Requirement references (`RECORD.md`, v2 requirements) point at this repo.
   3. Is today itself editable? (The UI assumes yes: only dates strictly before today are locked.)
   4. Does the rule apply to new calendars? (The UI does not lock them: a new calendar can be created from a file with past dates.)
   5. How does a backend load or migrate historical dates if it can't write them?
-- **UI assumption:** For an existing calendar (Amend, and Upload dates onto an existing or migrated calendar) dates before today are shown but not clickable, and past dates in an uploaded file are left out with a note. A new calendar has no lock. The mock rejects changes to past dates on `update` with 400.
+- **UI assumption:** For an existing calendar (Amend, and Upload dates onto an existing or migrated calendar) dates before today are shown but not clickable, and past dates in an uploaded file are left out with a note. A new calendar has no lock.
 
 ### API-028: `update` is replace-all, and its contract contradicts itself
 - **Severity / status:** Medium · Open · raised 2026-11-11
@@ -315,13 +318,13 @@ Requirement references (`RECORD.md`, v2 requirements) point at this repo.
   - There is no version or ETag, so two people amending the same calendar overwrite each other without a warning (see API-023).
   - It is unclear whether `uploaded` or `migrated` change after an update.
 - **Ask:** Make `calendarName` consistent (allowed and checked, or dropped from the description). Allow `holidayCalendar` to be empty or omitted. Add optimistic concurrency (`If-Match` with an ETag, or a `version` field, answering 412 or 409). Say what an update does to `uploaded`.
-- **UI assumption:** Amend and Upload dates onto an existing calendar read the calendar fresh, rebuild its dates (keeping the past and the other years), and send `calendarName`, the dates, and the unchanged active status through `update` (`toWriteRequest` in `client.ts`). New calendar creation uses create plus upload. The browser translates dates between its ISO display form and the API's `DD-MM-YYYY` wire format.
+- **UI assumption:** Amend and Upload dates onto an existing calendar read the calendar fresh, rebuild its dates (keeping the past and the other years), and send `calendarName`, the dates, and the unchanged active status through `update` (`toWriteRequest` in `client.ts`). New calendar creation uses upload. The browser sends dates in `YYYY-MM-DD` format.
 
 ---
 
 ## Run history (home dashboard)
 
-The home page shows the latest run of every DAG and task. The supplied `run_history.json` is invalid JSON and is not used by the app. A local demo API now generates run-history rows; a production feed and `dag_info.json` API remain undefined.
+The home page shows the latest run of every DAG and task using metadata APIs. The supplied `run_history.json` is invalid JSON and is not used by the app. The metadata repository is not connected to a data source.
 
 ### API-029: No live run-history contract, and sample files are invalid JSON
 - **Severity / status:** High · Open · raised 2026-11-11
@@ -331,12 +334,12 @@ The home page shows the latest run of every DAG and task. The supplied `run_hist
   - A comma is missing after every `"source": "FFIO"` / `"AM"` line.
   - In `dag_info.json`, `"upstream": [ "source": "AM" "dag_id": null, … ]` puts object members directly inside an array, with no braces.
   - `source` appears at several levels of `dag_info.json` (DAG, task, downstream, upstream) with no stated meaning at each.
-- **Local demo API (not a production contract):** `GET /v1/run-history` returns the latest generated demo row per source/type/DAG/task. `GET /v1/run-history/demo` returns all generated demo rows. Both return `source`, `type`, `state`, `dag_id`, `task_id`, `start_date`, `end_date`, `elapsed_time`, and `business_date`; no live ingestion, persistence, or authentication is implemented.
+- **Update (2026-12-02):** The demo run-history endpoints and UI mocks were removed. The metadata APIs retain an empty repository placeholder until the data source is available.
 - **Ask:**
   1. Define the production data source, endpoint/OpenAPI contract, and authentication; fix the sample files.
   2. Define any required filters or pagination for the live feed.
   3. Is `dag_info.json` served by the same API? Its `slo`, `category`, `severity`, `critical_path`, `support_group` and `application_id` are all null in the sample.
-- **UI assumption:** Mock mode uses generated mock rows. Local Backend mode gets generated demo rows from the single `calendar_service.main:app` backend on port 8000, which also serves calendar APIs; the page still derives its dashboard view from the response. `dag_info.json` is not used yet.
+- **UI assumption:** Home uses DAG search and matching per-DAG detail responses; `dag_info.json` is not used.
 
 ### API-030: Run identity and live-feed semantics remain undefined
 - **Severity / status:** High · Open · raised 2026-11-11
@@ -359,8 +362,8 @@ The home page shows the latest run of every DAG and task. The supplied `run_hist
   - A DAG is its business unit + `dag_id`; a task is that + `task_id`.
   - Rows identical in every field are collapsed.
   - Latest = the greatest `start_date`. A run with no start counts as the newest (it is what the DAG is doing now), and the finished run before it is shown as "Previous run". For the same start, the row with an end wins.
-  - The local demo API applies the latest-row grouping by source, type, DAG, and task (task rows include `task_id`); this behavior does not define the eventual live-feed identity contract.
-  - A DAG's tasks are the latest row of each task name in that DAG. A failing task counts toward "Needs attention" only if it started at or after the DAG's latest run, so an old failure from a fixed run doesn't raise an alarm.
+  - The metadata search response supplies the current DAG run. Task details are included only when their source, DAG and run ID match.
+  - A DAG's tasks are grouped by task name; matching failing tasks count toward "Needs attention".
   - A running run's duration is worked out from the clock, not from `elapsed_time`.
   - Times show in the viewer's local time. `business_date` is read as `YYMMDD`, `YYYYMMDD` or `YYYY-MM-DD`.
   - A DAG that only has task rows is not listed as a DAG; its tasks still appear in the Task finder. Rows with no `dag_id` are ignored and counted in the page footer.
@@ -395,12 +398,44 @@ The home page shows the latest run of every DAG and task. The supplied `run_hist
 - **Remaining gap:** Section 8.4’s CSV execution report is still absent. Its report columns and delivery trigger are not defined in the available contract.
 - **Next step:** Define the execution-report fields and delivery trigger, then implement the required CSV report; keep its CSV format distinct from the ISO-formatted Excel workbooks.
 
+### API-035: Metadata search and detail contract gaps
+- **Severity / status:** High · Open · raised 2026-11-25
+- **Issue:** The supplied contract names a search parameter `dag_id or task_id`. Its search description allows DAGs without runs, but the supplied `DagRun` item schema requires non-null run identifiers, state and logical date. The task-detail and historical-run-task paths have identical URL structures; the unused run-task route was removed as agreed. Pagination for embedded DAG details and mapped-task detail identity also remain underspecified.
+- **Decision:** Use direct `DagRun` search items with nullable `run_id`, `state`, and `logical_date` for DAGs without runs. Declare required DAG-history `criticality` using the spec's string type (maximum 128 characters). Blank UI fields display as blank. The temporary repository returns no records.
+- **Update (2026-12-02):** DAG search counts now include `success`. Embedded task lists accept the supplied `total_records` shape or the existing `pagination` object; if both are provided, their totals must match. The UI supports both shapes. Missing DAG-history `criticality`, task `timeout_seconds`, and a separate task-list endpoint were not changed.
+- **Ask:** Define whether name search is an OR match across DAG and task IDs, how clients page through embedded DAG history and tasks, `map_index` handling for task detail, and a distinct historical-run-task route if that functionality is needed.
+- **UI assumption:** Issue separate substring searches and merge by source and DAG. Reject wildcards. Fetch task details using source, DAG ID, and task ID, and render task history embedded in the response. Use the task list embedded in DAG details only for its associated run.
+- **Home (2026-12-02):** Uses DAG search and per-DAG detail APIs instead of the demo run-history feed. The business-unit filter uses `business_unit`; task details are shown only for the matching DAG run. Failed, missing, or partial details produce an explicit warning. DAGs without runs are counted but excluded from the run dashboard. Latest selection and complete task/history paging remain dependent on the API contract.
+
+### API-036: PostgreSQL calendar date function is not provisioned
+- **Severity / status:** High · Open · raised 2026-11-29
+- **Issue:** PostgreSQL calendar date lookups call `controlplane.get_run_dates`, but its definition is not included in the repository's calendar schema or migrations. Its availability and missing-calendar behavior cannot be verified from this repository.
+- **Impact:** `GET /v1/calendars/{calendar_name}/dates` depends on external database provisioning in PostgreSQL.
+- **Ask:** Provide the function definition and deployment instructions, and confirm its handling of missing calendars and exclusions.
+- **Configuration (2026-12-01):** `.env` settings `CALENDAR_DB_SCHEMA` and `CALENDAR_DB_RUN_DATES_FUNCTION` configure the function target, defaulting to `controlplane.get_run_dates`. Identifiers are validated and quoted; arguments remain bound parameters. Provisioning is still required, so this issue remains open.
+- **Local behavior:** SQLite reads stored dates and applies exclusions directly, returning 404 for either missing calendar.
+
+### API-037: Web login does not obtain OAuth access tokens
+- **Severity / status:** High · Open · raised 2026-12-02
+- **Issue:** Both backends can validate configured OAuth access tokens and enforce operation-level mapped roles, but the web login does not perform an Entra/OIDC authorization flow. Its development-only demo login does not call an API or obtain the access tokens required when backend OAuth is enabled.
+- **Ask:** Confirm the identity provider, API audiences, delegated scopes or app roles, and the intended browser sign-in flow. Source-level access control for metadata remains undefined.
+- **Current behavior:** Backend and frontend authentication each default to disabled. The UI build-time `VITE_AUTH_ENABLED` switch bypasses login in any environment when false, but does not change backend authorization. Production must enable and configure the backends and implement UI sign-in. Backend policies use mapped roles, not delegated scopes.
+
 ---
 
 ## Change log
 
 | Date | Change |
 |------|--------|
+| 2026-12-02 | API-029/API-037: remove UI mocks and demo run-history routes; add a separate frontend authentication switch, and retain the empty metadata repository pending its data source. |
+| 2026-12-02 | API-037: record that web login cannot obtain OAuth tokens; configure backend per-operation mapped-role policies and protect demo routes when auth is enabled. |
+| 2026-12-02 | API-035: Home loads metadata search and DAG details, filters by actual business unit, and reports incomplete details rather than relying on demo run-history data. |
+| 2026-12-02 | API-035: add DAG search `success` count and accept embedded task `total_records` alongside existing pagination. |
+| 2026-12-02 | API-008: fix verification of dimensionless exported workbooks and cover export-to-upload round trips, empty sheets, and the 366-date limit. |
+| 2026-12-01 | API-036: make the PostgreSQL date lookup schema and function configurable through `.env` without changing defaults or removing the function dependency. |
+| 2026-12-01 | API-008: accept native Excel dates independently of display format and show date-only normalized values; keep strict ISO validation for text dates. |
+| 2026-12-01 | API-008: ignore empty formatted workbook columns while continuing to reject populated extra columns. |
+| 2026-12-01 | API-008: accept `Calendar date` or `date` workbook headings case-insensitively; preserve the template/export heading and other validation rules. |
 | 2026-11-04 | Initial analysis of `CalendarManagementSpec.yml` (login, user, calendar endpoints against the UI needs). |
 | 2026-11-05 | Re-verified every item against the spec text; corrected `runDay` (string, not integer) and removed an incorrect "calendar mutation endpoints missing" claim (`PATCH /update` and `DELETE` exist). Added API-005 to API-008, API-010, API-013, API-017 to API-019. Consolidated the earlier analysis document into this tracker. |
 | 2026-11-05 | UI work for holiday-calendar list, extended-rule list (screenshot) and sample CSV. API-005, API-009, API-010 and API-008 updated with the proposed contracts and what the UI now assumes. Added API-020 (rule catalog and ambiguous rule table), API-021 (date horizon), API-022 (no description field). |
@@ -417,5 +452,14 @@ The home page shows the latest run of every DAG and task. The supplied `run_hist
 | 2026-11-24 | Rechecked calendar file transfer against Version 2: confirmed Excel upload is unsupported, the frontend/backend CSV date formats disagree, the backend does not restrict upload year to current/next, and the required Excel template/execution-report downloads are absent. Updated API-008/API-021 and added API-034. |
 | 2026-11-24 | Added a read-only Control Plane demo run-history API: latest generated rows at `GET /v1/run-history`, full fixture at `/v1/run-history/demo`. No live ingestion, persistence, or authentication; API-029/API-030 remain open for the production contract. |
 | 2026-11-24 | Consolidated the demo run-history routes into `calendar_service.main:app`. Calendar and run-history APIs now share port 8000 and one startup command; the separate Control Plane server and port-8001 proxy are no longer used. Demo-only scope and open production questions are unchanged. |
+| 2026-11-25 | Split the backends again: metadata and demo run-history APIs run in `control_plane.main:app` on port 8001, independently from the calendar service. Demo-only scope and open production questions are unchanged. |
+| 2026-11-25 | Connected the metadata screen to the Control Plane APIs; recorded search and detail contract gaps as API-035. |
+| 2026-11-29 | Reviewed the supplied Control Plane metadata contract and recorded the initial task-route interpretation in API-035. |
+| 2026-11-29 | Updated Control Plane routes and UI for source-first DAG details and DAG/run-scoped task lists; task details now use the DAG-scoped route and embed history, with legacy endpoints removed. |
+| 2026-11-29 | Replaced the task-details route with the DAG-scoped path and removed the unused historical-run-task route because the two paths collide. |
+| 2026-11-29 | Confirmed `YYYY-MM-DD` for dates, aligned the calendar client and specs, and resolved API-004. |
+| 2026-11-29 | Fixed SQLite calendar date lookups and recorded the PostgreSQL function provisioning gap as API-036. |
+| 2026-11-29 | Selected `DagRun` search items and required DAG-history `criticality`; recorded the remaining no-run representation ambiguity in API-035. |
+| 2026-11-29 | Confirmed nullable run fields for DAGs without runs and the spec-defined string type for DAG-history `criticality`; updated API-035. |
 | 2026-11-24 | Replaced CSV upload with validated `.xlsx` workbooks, added row-level `verifyDates` preflight, the Excel template, and all-dates Excel export (`YYYY-MM-DD`); enforced past-date, upload-year, and name rules on the API and aligned both YAML copies. API-008 now tracks only the extra uploaded-calendar target; API-034 remains open for the undefined CSV execution-report flow. |
 | 2026-11-24 | Standardized the upload template, upload validator, UI guidance, and both API spec copies on `YYYY-MM-DD` to follow the later all-Excel-exports rule; documented the remaining conflict with section 8.2.2's `DD-MM-YYYY` wording. |

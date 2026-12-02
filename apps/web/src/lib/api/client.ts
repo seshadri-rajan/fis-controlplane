@@ -1,8 +1,6 @@
-import { isActive, type CalendarStatusFields, type RunRecord } from "./proposed";
-import type { components as specComponents } from "./spec";
+import { authEnabled } from "../../features/auth/authConfig";
+import { isActive, type CalendarStatusFields } from "./proposed";
 
-type SpecUser = specComponents["schemas"]["User"];
-type SpecLoginRequest = specComponents["schemas"]["LoginRequest"];
 export type SpecCalendar = CalendarStatusFields & {
   calendarName?: string;
   dates?: string[];
@@ -32,7 +30,7 @@ export type UploadVerification = {
   items: UploadVerificationItem[];
   errors: string[];
 };
-type ApiCalendar = Omit<SpecCalendar, "dates"> & { dates?: string[] };
+type ApiCalendar = SpecCalendar;
 type ApiCalendarPage = {
   calendars: ApiCalendar[];
   page: number;
@@ -41,33 +39,15 @@ type ApiCalendarPage = {
   totalPages: number;
 };
 
-function toUiDate(value: string): string {
-  const match = /^(\d{2})-(\d{2})-(\d{4})$/.exec(value);
-  return match ? `${match[3]}-${match[2]}-${match[1]}` : value;
-}
-
-function toApiDate(value: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  return match ? `${match[3]}-${match[2]}-${match[1]}` : value;
-}
-
-function toUiCalendar(calendar: ApiCalendar): SpecCalendar {
-  return { ...calendar, dates: calendar.dates?.map(toUiDate) };
-}
-
 /**
  * UI-owned session user. Adapted from the new backend's `User` so components do not
  * depend on wire field names; only this adapter changes if the contract does.
  */
 export type AuthUser = { id: string; user_name: string; roles: string[] };
 
-function toAuthUser(user: SpecUser): AuthUser {
-  return { id: user.id, user_name: user.username, roles: user.role };
-}
-
-// The spec has no /me or /logout, so the session lives client-side.
+// The temporary development demo session lives client-side.
 const SESSION_KEY = "calendar-session";
-type StoredSession = { token: string | null; user: AuthUser };
+type StoredSession = { token: string | null; user: AuthUser; kind?: "development-demo" };
 
 function readSession(): StoredSession | null {
   const raw = sessionStorage.getItem(SESSION_KEY);
@@ -88,7 +68,7 @@ export class ApiError extends Error {
 }
 
 async function send(path: string, init?: RequestInit): Promise<Response> {
-  const token = readSession()?.token;
+  const token = authEnabled ? readSession()?.token : null;
   const response = await fetch(path, {
     ...init,
     headers: {
@@ -104,7 +84,7 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await (await send(path, init)).json()) as T;
 }
 
@@ -127,15 +107,19 @@ const json = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-// --- auth (new backend: POST /v1/login only; no /me or /logout) ---
+// --- temporary frontend-only development login ---
 
 export async function login(userName: string, password: string): Promise<AuthUser> {
-  const body: SpecLoginRequest = { username: userName, password };
-  const response = await send("/v1/login", json(body));
-  const user = toAuthUser((await response.json()) as SpecUser);
-  // Token delivery is not defined in the spec yet; assumed to be an Authorization response header.
-  const token = response.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? null;
-  sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token, user } satisfies StoredSession));
+  if (!import.meta.env.DEV) {
+    throw new ApiError(503, "Production sign-in is not configured.");
+  }
+  const { demoLogin } = await import("../../features/auth/demoLogin");
+  const user = demoLogin(userName, password);
+  if (user === "disabled") throw new ApiError(403, "This demo account is disabled.");
+  if (user === null) throw new ApiError(401, "Invalid demo credentials.");
+  sessionStorage.setItem(
+    SESSION_KEY, JSON.stringify({ token: null, user, kind: "development-demo" } satisfies StoredSession),
+  );
   return user;
 }
 
@@ -145,7 +129,8 @@ export async function logout(): Promise<void> {
 
 /** Resolves to null when not signed in. */
 export async function restoreSession(): Promise<AuthUser | null> {
-  return readSession()?.user ?? null;
+  const session = readSession();
+  return import.meta.env.DEV && session?.kind === "development-demo" ? session.user : null;
 }
 
 // --- calendars (new backend, /v1) ---
@@ -158,7 +143,7 @@ async function listAllCalendars(filters: Record<string, string> = {}): Promise<S
     // `offset` is the page number in this spec (API-015).
     const query = new URLSearchParams({ ...filters, limit: "100", offset: String(page) });
     const result = await request<ApiCalendarPage>(`/v1/calendars?${query}`);
-    calendars.push(...result.calendars.map(toUiCalendar));
+    calendars.push(...result.calendars);
     totalPages = result.totalPages;
     page += 1;
   } while (page <= totalPages);
@@ -183,22 +168,18 @@ export async function listUploadedCalendars(): Promise<SpecCalendar[]> {
 }
 
 export function getCalendarDates(calendarName: string): Promise<string[]> {
-  return request<string[]>(`/v1/calendars/${encodeURIComponent(calendarName)}/dates`).then(
-    (dates) => dates.map(toUiDate),
-  );
+  return request<string[]>(`/v1/calendars/${encodeURIComponent(calendarName)}/dates`);
 }
 
 export function getCalendar(calendarName: string): Promise<SpecCalendar> {
-  return request<ApiCalendar>(`/v1/calendars/${encodeURIComponent(calendarName)}`).then(
-    toUiCalendar,
-  );
+  return request<ApiCalendar>(`/v1/calendars/${encodeURIComponent(calendarName)}`);
 }
 
 /** Builds the backend's required amendment payload from UI dates and the current calendar. */
 export function toWriteRequest(calendar: SpecCalendar, dates: string[]): SpecCalendarWrite {
   return {
     calendarName: calendar.calendarName ?? "",
-    dates: dates.map(toApiDate),
+    dates,
     status: isActive(calendar) ? "ACTIVE" : "INACTIVE",
   };
 }
@@ -210,7 +191,7 @@ export function updateCalendar(
   return request<ApiCalendar>(`/v1/calendars/${encodeURIComponent(calendarName)}/update`, {
     method: "PATCH",
     body: JSON.stringify(body),
-  }).then(toUiCalendar);
+  });
 }
 
 /** ADMIN-only lifecycle endpoints. */
@@ -219,11 +200,11 @@ export function setCalendarActive(calendarName: string, active: boolean): Promis
   return request<ApiCalendar>(
     `/v1/calendars/${encodeURIComponent(calendarName)}/${action}`,
     { method: "POST" },
-  ).then(toUiCalendar);
+  );
 }
 
 export function createSpecCalendar(body: SpecCalendarCreate): Promise<SpecCalendar> {
-  return request<ApiCalendar>("/v1/calendars", json(body)).then(toUiCalendar);
+  return request<ApiCalendar>("/v1/calendars", json(body));
 }
 
 function calendarUploadForm(file: File, year: number): FormData {
@@ -258,7 +239,7 @@ export function uploadCalendarDates(
   return request<ApiCalendar>(`/v1/calendars/${encodeURIComponent(calendarName)}/upload${query}`, {
     method: "POST",
     body: calendarUploadForm(file, year),
-  }).then(toUiCalendar);
+  });
 }
 
 export async function downloadCalendarExcel(calendarName: string): Promise<void> {
@@ -271,10 +252,4 @@ export async function downloadCalendarExcel(calendarName: string): Promise<void>
   link.download = `calendar-${calendarName}.xlsx`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
-// --- run history: proposed endpoint, not in the spec (API-029) ---
-
-export function listRunHistory(): Promise<RunRecord[]> {
-  return request<RunRecord[]>("/v1/run-history");
 }

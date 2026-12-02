@@ -164,6 +164,9 @@ export default function UploadCalendarPanel({ amend }: { amend?: SpecCalendar })
     [verifiedDates, year],
   );
   const ignoredCount = verifiedDates.length - yearDates.length;
+  const visibleVerificationItems = (verification?.items ?? []).filter(
+    (item) => mode !== "new" || !item.valid,
+  );
   const fileErrors = useMemo(() => {
     const errors = [...(verification?.errors ?? [])];
     for (const item of verification?.items ?? []) {
@@ -498,8 +501,9 @@ export default function UploadCalendarPanel({ amend }: { amend?: SpecCalendar })
               />
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              One worksheet with a single <code>Calendar date</code> column. Dates must use{" "}
-              <code>YYYY-MM-DD</code>.{" "}
+              One worksheet with a single <code>Calendar date</code> or <code>date</code> column
+              (case-insensitive). Use Excel date cells or text in{" "}
+              <code>YYYY-MM-DD</code> format.{" "}
               {isAmend
                 ? "Past dates are rejected."
                 : "Upload dates must be in the current or next year."}{" "}
@@ -596,7 +600,7 @@ export default function UploadCalendarPanel({ amend }: { amend?: SpecCalendar })
           </div>
         )}
 
-        {!!verification?.items.length && (
+        {visibleVerificationItems.length > 0 && (
           <div className="max-h-80 overflow-auto rounded-md border border-slate-200 bg-white">
             <table className="w-full text-left text-sm">
               <thead className="sticky top-0 bg-slate-100 text-xs text-slate-600">
@@ -608,7 +612,7 @@ export default function UploadCalendarPanel({ amend }: { amend?: SpecCalendar })
                 </tr>
               </thead>
               <tbody>
-                {verification.items.map((item) => (
+                {visibleVerificationItems.map((item) => (
                   <tr key={item.row} className="border-t border-slate-100">
                     <td className="px-3 py-2 tabular-nums">{item.row}</td>
                     <td className="px-3 py-2">{item.value ?? "—"}</td>

@@ -26,7 +26,7 @@ export default function LoginPage() {
       navigate(HOME_PATH, { replace: true });
     } catch (cause) {
       setError(
-        cause instanceof ApiError && cause.status === 403
+        cause instanceof ApiError && (cause.status === 403 || cause.status === 503)
           ? cause.message
           : "Invalid credentials.",
       );
@@ -39,6 +39,9 @@ export default function LoginPage() {
     <div className="mx-auto max-w-sm">
       <form onSubmit={submit} className="space-y-4 rounded-lg border border-slate-200 bg-white p-6">
         <h1 className="text-lg font-semibold">Sign in</h1>
+        {import.meta.env.DEV && (
+          <p className="text-xs text-amber-700">Development demo login only; this does not authenticate API requests.</p>
+        )}
 
         <div>
           <label className={label} htmlFor="user">

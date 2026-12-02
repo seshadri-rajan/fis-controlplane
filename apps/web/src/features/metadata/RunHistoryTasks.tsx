@@ -1,19 +1,17 @@
 
-import type { DagRun } from "./types";
-import { runTaskData } from "./data";
+import type { DagRun, Task } from "./types";
 
 interface RunHistoryTasksProps {
   run: DagRun;
+  tasks: Task[];
   onBack: () => void;
 }
 
 export default function RunHistoryTasks({
   run,
+  tasks,
   onBack
 }: RunHistoryTasksProps) {
-
-  const tasks = runTaskData[run.runId] || [];
-
   const statusColor = (status: string) => {
     if (status === "Success") return "bg-green-100 text-green-700";
     if (status === "Failed") return "bg-red-100 text-red-700";
@@ -116,15 +114,15 @@ export default function RunHistoryTasks({
                 </td>
 
                 <td className="px-4 py-3 text-sm whitespace-nowrap">
-                  {task.startTime}
+                  {task.startTime || "N/A"}
                 </td>
 
                 <td className="px-4 py-3 text-sm whitespace-nowrap">
-                  {task.endTime}
+                  {task.endTime || "N/A"}
                 </td>
 
                 <td className="px-4 py-3 text-sm whitespace-nowrap">
-                  {task.duration}
+                  {task.duration || "N/A"}
                 </td>
 
               </tr>
@@ -133,7 +131,7 @@ export default function RunHistoryTasks({
 
               <tr>
                 <td
-                  colSpan={7}
+                  colSpan={5}
                   className="text-center py-10 text-sm text-slate-500"
                 >
                   No tasks available for this run.

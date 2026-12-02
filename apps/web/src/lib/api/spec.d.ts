@@ -357,8 +357,11 @@ export interface paths {
          *
          *     Accepts a JSON metadata part with a four-digit year and an .xlsx workbook.
          *     The year must be the current or next calendar year. The workbook must
-         *     contain one worksheet, a single `Calendar date` column, and 1 to 366
-         *     text dates in `YYYY-MM-DD` format. Every date must be in the requested year.
+         *     contain one worksheet, a single `Calendar date` or `date` column
+         *     (case-insensitive), and 1 to 366
+         *     dates. Text cells must use `YYYY-MM-DD`; native Excel date cells are
+         *     normalized to `YYYY-MM-DD` regardless of their display format.
+         *     Every date must be in the requested year.
          *     The maximum file size is 5 MiB (5,242,880 bytes).
          *
          *     Atomically replaces the stored dates without changing other calendar
@@ -420,8 +423,8 @@ export interface components {
         CalendarName: string;
         /**
          * Format: date
-         * @description Valid  full-date in DD-MM-YYYY format.
-         * @example 25-12-2027
+         * @description Valid full-date in YYYY-MM-DD format.
+         * @example 2027-12-25
          */
         CalendarDate: string;
         /** @description Unique calendar dates; responses are sorted ascending. */
@@ -434,8 +437,8 @@ export interface components {
         };
         /**
          * @example [
-         *       "01-01-2027",
-         *       "25-12-2027"
+         *       "2027-01-01",
+         *       "2027-12-25"
          *     ]
          */
         UploadVerificationItem: {

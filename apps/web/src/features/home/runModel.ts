@@ -62,8 +62,9 @@ export const isFinished = (state: StateKey): boolean =>
 
 export type Run = {
   kind: RunKind;
-  /** Business unit; "" when the feed omits it. */
+  /** Source identifies the Airflow environment. */
   source: string;
+  businessUnit: string;
   dagId: string;
   taskId: string | null;
   state: StateKey;
@@ -85,9 +86,10 @@ export const hasResultButNoStart = (run: Run): boolean =>
   run.startMs === null && (run.state === "success" || run.state === "failed");
 
 export type DagRow = {
-  /** Business unit + DAG name: the same dag_id can exist in two business units (O-15). */
+  /** Source + DAG name. */
   key: string;
   source: string;
+  businessUnit: string;
   dagId: string;
   latest: Run;
   /** The last finished run before `latest`, only when `latest` hasn't finished yet. */
@@ -195,6 +197,9 @@ export function toRun(record: RunRecord): Run | null {
   return {
     kind,
     source: typeof record.source === "string" ? record.source.trim() : "",
+    businessUnit: typeof record.business_unit === "string"
+      ? record.business_unit.trim()
+      : typeof record.source === "string" ? record.source.trim() : "",
     dagId,
     taskId: kind === "Task" ? taskName : null,
     state: key,
@@ -280,8 +285,7 @@ export function buildDashboard(records: readonly RunRecord[]): Dashboard {
     bucket.set(key, [...(bucket.get(key) ?? []), run]);
   }
 
-  // The latest run of each task, per DAG. Task records carry no run id (API-030), so they can't be
-  // tied to a particular DAG run.
+  // The latest run of each task, per DAG.
   const latestTasks = [...taskRuns.values()].map(newestOf);
   const tasksByDag = new Map<string, Run[]>();
   for (const task of latestTasks) {
@@ -298,6 +302,7 @@ export function buildDashboard(records: readonly RunRecord[]): Dashboard {
     return {
       key,
       source: latest.source,
+      businessUnit: latest.businessUnit,
       dagId: latest.dagId,
       latest,
       previous,
@@ -319,7 +324,7 @@ export function buildDashboard(records: readonly RunRecord[]): Dashboard {
   return {
     dags,
     taskGroups,
-    businessUnits: [...new Set(dags.map((row) => row.source).concat(latestTasks.map((t) => t.source)))]
+    businessUnits: [...new Set(dags.map((row) => row.businessUnit).concat(latestTasks.map((t) => t.businessUnit)))]
       .filter(Boolean)
       .sort(),
     taskCount: latestTasks.length,
@@ -343,15 +348,6 @@ export function sortRows(rows: readonly DagRow[], mode: SortMode): DagRow[] {
   return [...rows].sort(compare[mode]);
 }
 
-/**
- * A task counts for the current picture only if it started at or after the DAG's latest run: an
- * older failure may belong to a previous run that has since been fixed.
- */
-export function isCurrentTask(row: DagRow, task: Run): boolean {
-  const dagStart = row.latest.startMs;
-  return task.startMs === null || dagStart === null || task.startMs >= dagStart - 1000;
-}
-
 export type AttentionItem = { row: DagRow; tasks: Run[] };
 
 /** DAGs that are failing, or that have a task failing or waiting to retry right now. */
@@ -366,7 +362,7 @@ export function attentionItems(rows: readonly DagRow[]): AttentionItem[] {
   return rows
     .map((row) => ({
       row,
-      tasks: row.tasks.filter((task) => needsAttention(task.state) && isCurrentTask(row, task)),
+      tasks: row.tasks.filter((task) => needsAttention(task.state)),
     }))
     .filter((item) => needsAttention(item.row.latest.state) || item.tasks.length > 0)
     .sort((a, b) => severity(a) - severity(b) || recency(b) - recency(a) || a.row.dagId.localeCompare(b.row.dagId));
@@ -377,7 +373,7 @@ export function groupsForUnit(groups: readonly TaskGroup[], unit: string): TaskG
   if (!unit) return [...groups];
   const result: TaskGroup[] = [];
   for (const group of groups) {
-    const entries = group.entries.filter((entry) => entry.source === unit);
+    const entries = group.entries.filter((entry) => entry.businessUnit === unit);
     // Entries are already worst first, so the first one is the worst.
     if (entries.length > 0) result.push({ taskId: group.taskId, entries, counts: countStates(entries), worst: entries[0].state });
   }

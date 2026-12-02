@@ -6,6 +6,7 @@ from fastapi import Depends, HTTPException, Request, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from calendar_service.config.dependency import SettingsDep
+from calendar_service.config.settings import DEFAULT_ACCESS_POLICIES, CalendarOperation, Settings
 from calendar_service.infra.security.oauth import (
     InvalidToken,
     Principal,
@@ -31,29 +32,25 @@ def get_principal(
     if verifier is None:
         raise HTTPException(500, "OAuth token validation is unavailable.")
     try:
-        return principal_from_claims(verifier.claims(credentials.credentials), settings)
+        principal = principal_from_claims(verifier.claims(credentials.credentials), settings)
     except InvalidToken as exc:
         raise HTTPException(401, "Invalid or expired access token.", headers=challenge) from exc
     except ProviderUnavailable as exc:
         raise HTTPException(500, "OAuth token validation is unavailable.") from exc
+    route = request.scope.get("route")
+    operation = getattr(route, "name", None)
+    if operation not in DEFAULT_ACCESS_POLICIES:
+        raise HTTPException(500, "No access policy is defined for this operation.")
+    authorize_operation(principal, settings, operation)
+    return principal
 
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]
 
 
-def require_editor(user: PrincipalDep) -> Principal:
-    if not user.roles.intersection({"EDITOR", "ADMIN"}):
-        raise HTTPException(403, "This operation requires EDITOR or ADMIN.")
-    return user
-
-
-EditorDep = Annotated[Principal, Depends(require_editor)]
-
-
-def require_admin(user: PrincipalDep) -> Principal:
-    if "ADMIN" not in user.roles:
-        raise HTTPException(403, "This operation requires ADMIN.")
-    return user
-
-
-AdminDep = Annotated[Principal, Depends(require_admin)]
+def authorize_operation(user: Principal, settings: Settings, operation: CalendarOperation) -> None:
+    if not settings.auth_enabled:
+        return
+    policy = settings.access_policies.get(operation, DEFAULT_ACCESS_POLICIES[operation])
+    if policy != "any" and not user.roles.intersection(policy):
+        raise HTTPException(403, "The access token does not have a required role.")

@@ -105,8 +105,8 @@ export async function parseCalendarWorkbook(
 
   const errors: string[] = [];
   const header = sheet.getRow(1).getCell(1).value;
-  if (header !== DATE_HEADER) {
-    errors.push(`The column heading must be "${DATE_HEADER}".`);
+  if (typeof header !== "string" || !["calendar date", "date"].includes(header.toLowerCase())) {
+    errors.push(`The column heading must be "${DATE_HEADER}" or "date" (case-insensitive).`);
     return { year, valid: false, items: [], errors };
   }
 
@@ -128,7 +128,9 @@ export async function parseCalendarWorkbook(
     }
 
     const value = row.getCell(1).value;
-    const displayValue = typeof value === "string" ? value : null;
+    const displayValue = value instanceof Date && !Number.isNaN(value.getTime())
+      ? value.toISOString().slice(0, 10)
+      : typeof value === "string" ? value : null;
     const date = displayValue ? toIsoDate(displayValue) : null;
     if (displayValue && /[A-Za-z]/.test(displayValue)) {
       rowErrors.push("Dates must not contain letters.");

@@ -1,14 +1,14 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { listRunHistory } from "../../lib/api/client";
 import AttentionPanel from "./AttentionPanel";
 import DagTable from "./DagTable";
 import { formatClock, plural } from "./format";
 import RunTimeline from "./RunTimeline";
 import StatusSummary from "./StatusSummary";
 import TaskFinder from "./TaskFinder";
-import { attentionItems, buildDashboard, countStates, groupsForUnit, sortRows } from "./runModel";
+import { attentionItems, countStates, groupsForUnit, sortRows } from "./runModel";
+import { loadMetadataDashboard } from "./metadataDashboard";
 import type { SortMode, StateKey } from "./runModel";
 import { useNow } from "./useNow";
 
@@ -35,7 +35,11 @@ function Skeleton() {
 
 export default function HomePage() {
   const now = useNow(REFRESH_MS);
-  const history = useQuery({ queryKey: ["run-history"], queryFn: listRunHistory, refetchInterval: REFRESH_MS });
+  const history = useQuery({
+    queryKey: ["home-metadata"],
+    queryFn: ({ signal }) => loadMetadataDashboard(signal),
+    refetchInterval: REFRESH_MS,
+  });
 
   const [unit, setUnit] = useState("");
   const [status, setStatus] = useState<StateKey | null>(null);
@@ -44,16 +48,17 @@ export default function HomePage() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [scrollTo, setScrollTo] = useState<{ key: string; nonce: number } | null>(null);
 
-  const dashboard = useMemo(() => (history.data ? buildDashboard(history.data) : null), [history.data]);
+  const dashboard = history.data?.dashboard ?? null;
+  const activeUnit = dashboard?.businessUnits.includes(unit) ? unit : "";
   // The business unit narrows everything. The status and search filters narrow only the table
   // and the timeline, so the summary and "needs attention" keep showing the whole picture.
   const unitRows = useMemo(
-    () => (dashboard ? dashboard.dags.filter((row) => !unit || row.source === unit) : []),
-    [dashboard, unit],
+    () => (dashboard ? dashboard.dags.filter((row) => !activeUnit || row.businessUnit === activeUnit) : []),
+    [dashboard, activeUnit],
   );
   const counts = useMemo(() => countStates(unitRows.map((row) => row.latest)), [unitRows]);
   const attention = useMemo(() => attentionItems(unitRows), [unitRows]);
-  const taskGroups = useMemo(() => (dashboard ? groupsForUnit(dashboard.taskGroups, unit) : []), [dashboard, unit]);
+  const taskGroups = useMemo(() => (dashboard ? groupsForUnit(dashboard.taskGroups, activeUnit) : []), [dashboard, activeUnit]);
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return sortRows(
@@ -105,7 +110,7 @@ export default function HomePage() {
             </label>
             <select
               id="unit"
-              value={unit}
+              value={activeUnit}
               onChange={(e) => setUnit(e.target.value)}
               className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
             >
@@ -151,6 +156,22 @@ export default function HomePage() {
         </p>
       )}
 
+      {history.data && (history.data.warnings.length > 0 || history.data.withoutRuns > 0) && (
+        <div role="alert" className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
+          {history.data.withoutRuns > 0 && (
+            <p>{history.data.withoutRuns} DAGs without a run ID are not shown on this run dashboard.</p>
+          )}
+          {history.data.warnings.length > 0 && (
+            <>
+              <p>Some task or history data is incomplete; dashboard totals may be incomplete.</p>
+              <ul className="mt-1 list-disc pl-5">
+                {history.data.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+
       {dashboard && dashboard.dags.length === 0 && dashboard.taskGroups.length === 0 && (
         <div className="rounded-lg border border-slate-200 bg-white px-4 py-12 text-center shadow-sm">
           <p className="font-medium">No runs have been reported yet.</p>
@@ -187,8 +208,8 @@ export default function HomePage() {
 
           <footer className="space-y-1 pb-4 text-xs text-slate-500">
             <p>
-              Reported by each business unit’s Airflow listeners and refreshed every {REFRESH_MS / 1000} seconds. A
-              dropped event isn’t detected, so treat this view as a guide rather than the source of truth.
+              Loaded from Control Plane metadata and refreshed every {REFRESH_MS / 1000} seconds.
+              Task lists and run history may be incomplete.
             </p>
             {(dashboard.duplicates > 0 || dashboard.ignored > 0) && (
               <p>

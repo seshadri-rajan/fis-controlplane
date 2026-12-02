@@ -21,7 +21,6 @@ from calendar_service.api.schemas.management import (
 )
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-DATE_HEADER = "Calendar date"
 MAX_CALENDAR_DATES = 366
 
 
@@ -68,13 +67,25 @@ def verify_dates(
         if len(workbook.worksheets) != 1:
             return _verification_error(year, "The workbook must contain exactly one worksheet.")
         sheet = workbook.worksheets[0]
-        if sheet.max_row > MAX_CALENDAR_DATES + 1 or sheet.max_column != 1:
+        if sheet.max_row is None or sheet.max_column is None:
+            sheet.calculate_dimension(force=True)
+        if sheet.max_row > MAX_CALENDAR_DATES + 1 or (
+            sheet.max_column > 1
+            and any(
+                cell.value is not None
+                for row in sheet.iter_rows(min_col=2)
+                for cell in row
+            )
+        ):
             return _verification_error(
                 year, "The worksheet must contain one date column and no more than 366 dates."
             )
-        if sheet["A1"].value != DATE_HEADER:
+        header = sheet["A1"].value
+        if not isinstance(header, str) or header.lower() not in ("calendar date", "date"):
             return _verification_error(
-                year, f"The worksheet must have one column headed '{DATE_HEADER}'."
+                year,
+                "The worksheet must have one column headed 'Calendar date' or 'date' "
+                "(case-insensitive).",
             )
 
         current_date = datetime.now(UTC).date()
@@ -92,19 +103,11 @@ def verify_dates(
             row_errors: list[str] = []
 
             if isinstance(value, datetime):
-                if cell.number_format.lower() == "yyyy-mm-dd":
-                    parsed_date = value.date()
-                    display_value = parsed_date.isoformat()
-                else:
-                    row_errors.append("Date cells must use the YYYY-MM-DD format.")
-                    display_value = value.isoformat()
+                parsed_date = value.date()
+                display_value = parsed_date.isoformat()
             elif isinstance(value, date):
-                if cell.number_format.lower() == "yyyy-mm-dd":
-                    parsed_date = value
-                    display_value = value.isoformat()
-                else:
-                    row_errors.append("Date cells must use the YYYY-MM-DD format.")
-                    display_value = value.isoformat()
+                parsed_date = value
+                display_value = value.isoformat()
             elif isinstance(value, str):
                 display_value = value
                 if re.search(r"[A-Za-z]", value):

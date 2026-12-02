@@ -20,7 +20,8 @@ if config.config_file_name is not None:
 
 # An explicitly supplied URL wins, so tests can migrate a scratch database.
 if not config.get_main_option("sqlalchemy.url", ""):
-    config.set_main_option("sqlalchemy.url", get_settings().db_url)
+    url = get_settings().db_url.render_as_string(hide_password=False)
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
 target_metadata = ManagementBase.metadata
 
 
