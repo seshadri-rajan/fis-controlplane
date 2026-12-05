@@ -1,5 +1,5 @@
 import type { components } from "../../lib/api/control-plane";
-import type { DagSearchItem } from "../../lib/api/metadata";
+import type { MetadataSearchItem } from "../../lib/api/metadata";
 import type { Dag, DagRun, DagStatus, Task } from "./types";
 
 type Schemas = components["schemas"];
@@ -17,22 +17,39 @@ export function taskStatus(state: string | null | undefined): string {
   return state.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-export function toDag(item: DagSearchItem, id: number): Dag {
+export function toDag(item: MetadataSearchItem, id: number): Dag {
+  const taskId = item.resultType === "task" ? item.task_id : null;
+  const isTask = taskId != null;
+  const status = taskStatus(item.task_status) || "N/A";
   return {
     id,
     source: item.source,
     name: item.dag_id,
     status: dagStatus(item.state),
-    dagTaskName: item.task_id ?? "",
-    dagTaskStatus: taskStatus(item.task_status),
+    criticality: item.criticality,
+    dagTaskName: taskId ?? "N/A",
+    dagTaskStatus: isTask ? status : "N/A",
     businessUnit: item.business_unit ?? "",
-    date: item.start_date ?? "",
-    duration: item.elapsed_time ?? "",
+    date: (isTask ? item.task_start_date : item.start_date) ?? "",
+    duration: (isTask ? item.task_elapsed_time : item.elapsed_time) ?? "",
     owner: "",
     startedBy: "",
     runId: item.run_id ?? "",
     applicationId: "",
     endTime: item.end_date ?? "",
+    dagStartTime: item.start_date ?? "",
+    dagDuration: item.elapsed_time ?? "",
+    task: isTask ? {
+      id,
+      name: taskId,
+      hierarchyLevel: "N/A",
+      status,
+      dagTaskStatus: status,
+      owner: "",
+      startTime: item.task_start_date ?? "",
+      endTime: item.task_end_date ?? "",
+      duration: item.task_elapsed_time ?? "",
+    } : undefined,
   };
 }
 

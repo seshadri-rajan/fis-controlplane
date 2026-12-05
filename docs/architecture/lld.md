@@ -397,14 +397,15 @@ carry only JSON-serialisable state — the calendar name, nothing more.
 ## 10. Operational CLIs
 
 ```powershell
-python -m calendar_service.jobs.bootstrap --admin-user first.admin --admin-email a@b.com
+python -m calendar_service.jobs.bootstrap --holiday-calendar DEFAULT --region DEFAULT
 python -m calendar_service.jobs.load_holidays holidays.csv --calendar DEFAULT
 python -m calendar_service.jobs.generate_year --year 2028
 python -m calendar_service.jobs.check_coverage --min-days-ahead 90
 ```
 
-All are idempotent. `bootstrap` prints a generated admin password once and never stores it in
-clear. These are handover deliverables (D-05), so they are written for someone who has never seen
+All are idempotent. `bootstrap` seeds legacy reference data only; local administrator and
+password creation have been removed in favor of external OAuth authentication.
+These are handover deliverables (D-05), so they are written for someone who has never seen
 the codebase.
 
 ---

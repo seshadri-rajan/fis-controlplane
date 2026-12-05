@@ -1,1 +1,1 @@
-"""HTTP layer: ingest (write) and ui (read) kept separate."""
+"""HTTP API routes, authentication, and transport schemas."""

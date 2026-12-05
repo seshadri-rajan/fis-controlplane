@@ -1,10 +1,13 @@
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
+from threading import get_ident
 from unittest.mock import AsyncMock, MagicMock
+from zipfile import ZipFile
 
 import httpx
 import jwt
 import pytest
+from calendar_service.api.v1 import upload as calendar_upload
 from calendar_service.config.settings import Settings, get_settings
 from calendar_service.infra.database.management import ManagedCalendarRepository
 from calendar_service.infra.database.session import get_engine, get_session_factory
@@ -321,6 +324,71 @@ def test_upload_accepts_date_heading_aliases(client, header):
     saved = upload(client, "HeadingAlias", raw, create_only=True)
     assert saved.status_code == 201
     assert saved.json()["dates"] == [f"{UPLOAD_YEAR}-01-01"]
+
+
+@pytest.mark.parametrize("damaged_part", [None, "xl/workbook.xml", "xl/worksheets/sheet1.xml"])
+def test_malformed_workbooks_return_validation_errors_without_saving(client, damaged_part):
+    output = BytesIO()
+    with ZipFile(output, "w") as archive:
+        if damaged_part is None:
+            archive.writestr("not-a-workbook.txt", "Not an Excel workbook.")
+        else:
+            with ZipFile(BytesIO(xlsx(f"{UPLOAD_YEAR}-01-01"))) as original:
+                for entry in original.infolist():
+                    contents = original.read(entry.filename)
+                    if entry.filename == damaged_part:
+                        contents = contents.replace(b"</", b"<", 1)
+                    archive.writestr(entry, contents)
+    raw = output.getvalue()
+    verified = client.post(
+        f"{BASE}/upload/verify",
+        files={
+            "data": (None, f'{{"year":"{UPLOAD_YEAR}"}}', "application/json"),
+            "file": ("calendar.xlsx", raw, XLSX_MEDIA_TYPE),
+        },
+    )
+    assert verified.status_code == 200
+    assert verified.json() == {
+        "year": UPLOAD_YEAR,
+        "valid": False,
+        "items": [],
+        "errors": ["The file must be a valid .xlsx workbook."],
+    }
+
+    assert create(client, "Preserved", f"{UPLOAD_YEAR}-01-02").status_code == 201
+    assert upload(client, "Preserved", raw).status_code == 400
+    assert client.get(f"{BASE}/Preserved").json()["dates"] == [f"{UPLOAD_YEAR}-01-02"]
+    assert upload(client, "Malformed", raw, create_only=True).status_code == 400
+    assert client.get(f"{BASE}/Malformed").status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flow", ["verify", "verify_amendment", "upload"])
+async def test_workbook_parsing_runs_off_the_event_loop(monkeypatch, flow):
+    raw = xlsx(f"{UPLOAD_YEAR}-01-01")
+    event_loop_thread = get_ident()
+    verify_dates = calendar_upload.verify_dates
+
+    def check_worker_thread(raw, year, *, amend):
+        assert get_ident() != event_loop_thread
+        assert amend is (flow == "verify_amendment")
+        return verify_dates(raw, year, amend=amend)
+
+    monkeypatch.setattr(calendar_upload, "verify_dates", check_worker_thread)
+    monkeypatch.setattr(
+        calendar_upload, "_read_upload_parts", AsyncMock(return_value=(UPLOAD_YEAR, raw))
+    )
+    request = MagicMock()
+    if flow == "upload":
+        assert await calendar_upload.read_upload(request, len(raw)) == (
+            UPLOAD_YEAR, [date(UPLOAD_YEAR, 1, 1)],
+        )
+    else:
+        verified = await calendar_upload.verify_upload(
+            request, len(raw), amend=flow == "verify_amendment"
+        )
+        assert verified.valid is True
+        assert [item.date for item in verified.items] == [f"{UPLOAD_YEAR}-01-01"]
 
 
 @pytest.mark.parametrize("extra_value", [None, "unexpected data"])

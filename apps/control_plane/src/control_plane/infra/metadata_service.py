@@ -1,6 +1,8 @@
 """Application services for the read-only DAG metadata API."""
 
-from control_plane.api.metadata_schemas import (
+from datetime import date
+
+from control_plane.api.schemas.metadata import (
     DagDetails,
     DagSearchResponse,
     TaskDetails,
@@ -15,20 +17,20 @@ class MetadataService:
     async def search_dags(
         self,
         *,
-        source: str | None,
-        dag_id: str | None,
-        task_id: str | None,
+        dag_pattern: str,
+        date: date,
         business_unit: str | None,
+        task_id: str | None,
         application_id: str | None,
         dag_run_status: str | None,
         page: int,
         limit: int,
     ) -> DagSearchResponse:
         items, total_count = await self._repository.search_dags(
-            source=source,
-            dag_id=dag_id,
-            task_id=task_id,
+            dag_pattern=dag_pattern,
+            date=date,
             business_unit=business_unit,
+            task_id=task_id,
             application_id=application_id,
             dag_run_status=dag_run_status,
             page=page,

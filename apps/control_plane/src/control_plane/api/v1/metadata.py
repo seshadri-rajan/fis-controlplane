@@ -1,16 +1,19 @@
 """Read-only DAG and task metadata endpoints."""
 
+from datetime import date as Date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.api.auth import AUTH_RESPONSES, get_principal
-from control_plane.api.metadata_schemas import (
+from control_plane.api.schemas.metadata import (
     DagDetails,
     DagSearchResponse,
     TaskDetails,
 )
 from control_plane.infra.database.metadata_repository import MetadataRepository
+from control_plane.infra.database.session import session_scope
 from control_plane.infra.metadata_service import MetadataService
 
 BusinessUnit = Literal["FFIO", "AMT", "LAB"]
@@ -22,14 +25,21 @@ router = APIRouter(
     responses=AUTH_RESPONSES,
 )
 
-RepositoryDep = Annotated[MetadataRepository, Depends(MetadataRepository)]
+
+async def get_metadata_repository(
+    session: Annotated[AsyncSession, Depends(session_scope)],
+) -> MetadataRepository:
+    return MetadataRepository(session)
+
+
+RepositoryDep = Annotated[MetadataRepository, Depends(get_metadata_repository)]
 
 
 @router.get("/dags", operation_id="searchDags", response_model=DagSearchResponse)
 async def search_dags(
     repository: RepositoryDep,
-    source: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
-    dag_id: Annotated[str | None, Query(min_length=1, max_length=250)] = None,
+    date: Annotated[Date, Query()],
+    dag_pattern: Annotated[str, Query(max_length=250)] = "%",
     task_id: Annotated[str | None, Query(min_length=1, max_length=250)] = None,
     business_unit: BusinessUnit | None = None,
     application_id: Annotated[str | None, Query(min_length=1, max_length=250)] = None,
@@ -38,10 +48,10 @@ async def search_dags(
     limit: Annotated[int, Query(ge=1, le=200)] = 20,
 ) -> DagSearchResponse:
     return await MetadataService(repository).search_dags(
-        source=source,
-        dag_id=dag_id,
-        task_id=task_id,
+        dag_pattern=dag_pattern,
+        date=date,
         business_unit=business_unit,
+        task_id=task_id,
         application_id=application_id,
         dag_run_status=dag_run_status,
         page=page,

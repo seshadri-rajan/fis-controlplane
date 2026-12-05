@@ -32,7 +32,7 @@ Companion documents: [RECORD.md](RECORD.md) for decisions, risks and open items 
 | `control_plane` | Scaffolding only | — | **O-13** |
 | Migration tooling | Not started | — | **O-28** |
 | Infra / CI | Not started | — | O-05, O-25 |
-| Docs: HLD, LLD, user flows, screenshots, demo GIF | Done | — | — |
+| Docs: HLD, LLD, user flows | Done | — | — |
 | Handover artefacts | Runbooks outstanding | — | — |
 
 Total automated tests: **105 passing**. Repository pushed to `origin/main`.
@@ -47,8 +47,6 @@ Total automated tests: **105 passing**. Repository pushed to `origin/main`.
 - [x] `.gitignore`, `.env.example`
 - [x] OpenAPI contract exported to `docs/api/openapi.json`
 - [x] HLD, LLD and user-flow documents under `docs/architecture/`
-- [x] Ten annotated UI screenshots under `docs/screenshots/`
-- [x] Nine-frame GIF walkthrough and its recorder under `docs/demo/`
 - [ ] CI pipeline running tests, lint and the frontend build
 - [ ] Pre-commit hooks
 
@@ -79,7 +77,6 @@ Total automated tests: **105 passing**. Repository pushed to `origin/main`.
 - [x] Calendar CRUD (`/api/ui/calendars`), soft delete
 - [x] Date materialisation into `calendar_date`
 - [x] Holiday loading CLI (`jobs/load_holidays`), backend only as required
-- [x] Demo data seeder (`jobs/seed_demo`) — a fresh database has no calendars and no UI editor yet
 - [x] Extended rule seeding from the engine registry; swap to Fidelity's list when it arrives (D-09)
 - [!] `/api/v1` scheduling endpoint — contract shape depends on **O-09 / D-06**
 - [x] Audit trail writes, with before and after values, plus a history endpoint
@@ -96,7 +93,7 @@ Total automated tests: **105 passing**. Repository pushed to `origin/main`.
 - [x] Idle and absolute session timeouts
 - [x] Account lockout after repeated failures
 - [x] Password policy and change flow, forcing re-authentication afterwards
-- [x] Role seeding and first-Admin bootstrap (`jobs/bootstrap`, O-03)
+- [x] Legacy reference-role seeding (`jobs/bootstrap`); local first-Admin creation retired in favor of OAuth
 - [x] Session middleware and role guards on `/api/ui`
 - [x] Self-approval blocked even when one user holds both Create and Approver (O-30 evidence)
 - [ ] Breached-password list check

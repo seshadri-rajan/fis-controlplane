@@ -1,4 +1,4 @@
-"""Response models for the read-only DAG metadata API."""
+"""Transport models for the read-only DAG metadata API."""
 
 from datetime import date, datetime
 from typing import Literal
@@ -68,6 +68,9 @@ class DagRun(MetadataModel):
     business_unit: BusinessUnit
     task_id: str | None = None
     task_status: TaskState | None = None
+    task_start_date: datetime | None = None
+    task_end_date: datetime | None = None
+    task_elapsed_time: str | None = None
     run_id: str | None
     state: DagRunState | None
     logical_date: datetime | None

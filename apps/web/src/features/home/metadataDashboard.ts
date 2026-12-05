@@ -1,4 +1,4 @@
-import { getDagMetadata, searchMetadata } from "../../lib/api/metadata";
+import { getDagMetadata, localToday, searchMetadata } from "../../lib/api/metadata";
 import type { DagMetadata, DagSearchItem } from "../../lib/api/metadata";
 import type { RunRecord } from "../../lib/api/proposed";
 import { buildDashboard, isFinished, toRun } from "./runModel";
@@ -45,7 +45,10 @@ function baseRecord(item: DagSearchItem): RunRecord {
 }
 
 export async function loadMetadataDashboard(signal?: AbortSignal): Promise<MetadataDashboard> {
-  const items = await searchMetadata({ name: "", businessUnit: "", applicationId: "" }, signal);
+  const items = await searchMetadata(
+    { name: "", businessUnit: "", applicationId: "", date: localToday() },
+    signal,
+  );
   const withRuns = items.filter((item) => item.run_id !== null);
   const details = await loadDetails(withRuns, signal);
   const records: RunRecord[] = [];

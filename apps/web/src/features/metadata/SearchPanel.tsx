@@ -206,7 +206,7 @@ export default function SearchPanel({
       {/* NEW WILDCARD ERROR */}
       {wildcardError && (
         <p className="mt-3 text-sm text-red-600 font-medium">
-          Wildcards are not supported. Enter part of a DAG or task name instead.
+          Do not enter `*`; the search adds a prefix wildcard automatically.
         </p>
       )}
       {showTooltip &&
@@ -220,7 +220,8 @@ export default function SearchPanel({
               zIndex: 99999
             }}
           >
-            Enter part of a DAG or task name. The search is case-insensitive.
+            Enter at least 5 characters for a prefix search. The first 5 characters are matched with a wildcard.
+            Search is case-insensitive.
           </div>,
           document.body
         )}

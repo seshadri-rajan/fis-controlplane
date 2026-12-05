@@ -68,7 +68,11 @@ export class ApiError extends Error {
 }
 
 async function send(path: string, init?: RequestInit): Promise<Response> {
-  const token = authEnabled ? readSession()?.token : null;
+  let token: string | null = null;
+  if (authEnabled && !(import.meta.env.DEV && readSession()?.kind === "development-demo")) {
+    const { entraAccessToken } = await import("../../features/auth/entra");
+    token = await entraAccessToken(path);
+  }
   const response = await fetch(path, {
     ...init,
     headers: {
@@ -109,14 +113,14 @@ const json = (body: unknown): RequestInit => ({
 
 // --- temporary frontend-only development login ---
 
-export async function login(userName: string, password: string): Promise<AuthUser> {
+export async function login(userName: string): Promise<AuthUser> {
   if (!import.meta.env.DEV) {
-    throw new ApiError(503, "Production sign-in is not configured.");
+    throw new ApiError(503, "Demo login is available only in development. Use Microsoft sign-in.");
   }
   const { demoLogin } = await import("../../features/auth/demoLogin");
-  const user = demoLogin(userName, password);
+  const user = demoLogin(userName);
   if (user === "disabled") throw new ApiError(403, "This demo account is disabled.");
-  if (user === null) throw new ApiError(401, "Invalid demo credentials.");
+  if (user === null) throw new ApiError(401, "Select a documented demo username.");
   sessionStorage.setItem(
     SESSION_KEY, JSON.stringify({ token: null, user, kind: "development-demo" } satisfies StoredSession),
   );
@@ -124,13 +128,26 @@ export async function login(userName: string, password: string): Promise<AuthUse
 }
 
 export async function logout(): Promise<void> {
+  if (!(import.meta.env.DEV && readSession()?.kind === "development-demo")) {
+    const { entraConfigured, signOutEntra } = await import("../../features/auth/entra");
+    if (entraConfigured) await signOutEntra();
+  }
   clearSession();
 }
 
 /** Resolves to null when not signed in. */
 export async function restoreSession(): Promise<AuthUser | null> {
   const session = readSession();
-  return import.meta.env.DEV && session?.kind === "development-demo" ? session.user : null;
+  if (import.meta.env.DEV && session?.kind === "development-demo") return session.user;
+  const { restoreEntraSession } = await import("../../features/auth/entra");
+  return restoreEntraSession();
+}
+
+export async function loginWithEntra(): Promise<AuthUser> {
+  const { signInEntra } = await import("../../features/auth/entra");
+  const user = await signInEntra();
+  clearSession();
+  return user;
 }
 
 // --- calendars (new backend, /v1) ---

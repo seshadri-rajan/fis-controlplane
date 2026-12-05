@@ -13,6 +13,7 @@ export interface Dag {
   source: string;
   status: DagStatus;
   name: string;
+  criticality: string;
   dagTaskName:string;
   dagTaskStatus:string;
   businessUnit: string;
@@ -23,6 +24,9 @@ export interface Dag {
   runId: string;
   applicationId:string;
   endTime: string;
+  task?: Task;
+  dagStartTime?: string;
+  dagDuration?: string;
 }
 
 export interface Task {

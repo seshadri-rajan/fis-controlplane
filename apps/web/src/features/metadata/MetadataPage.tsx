@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { searchMetadata } from "../../lib/api/metadata";
+import { localToday, searchMetadata } from "../../lib/api/metadata";
 import { toDag } from "./adapters";
 import ResultsPanel from "./ResultsPanel";
 import SearchPanel from "./SearchPanel";
@@ -43,6 +43,7 @@ export default function MetadataPage() {
           name: filters.dagName.trim(),
           businessUnit: filters.unitName.trim(),
           applicationId: filters.applicationId.trim(),
+          date: filters.startDate || localToday(),
         },
         controller.signal,
       );

@@ -89,12 +89,14 @@ Metadata currently uses an empty temporary repository until a data source is con
 `VITE_AUTH_ENABLED` is a frontend build-time setting, read from `apps/web/.env` or the process
 environment. It defaults to `false` in every environment: the UI bypasses login, displays a
 warning, and uses an ADMIN identity. Set it to `true` and restart Vite or rebuild to enable
-the login screen. In development it uses the frontend-only demo login described in
-`features/auth/README.md`; it supplies no backend token. Only `true` and `false` are accepted.
+the login screen. Microsoft Entra sign-in uses MSAL with PKCE and per-API access tokens.
+In development the frontend-only demo login remains available; it supplies no backend token.
+See [authentication setup](src/features/auth/README.md) for tenant, SPA client, scopes,
+role assignments and redirect URI configuration. Only `true` and `false` are accepted.
 This setting does not change `CALENDAR_AUTH_ENABLED` or `CONTROL_PLANE_AUTH_ENABLED`. When
-either backend enables authentication, it still requires a valid access token. Production login
-is unavailable until Entra sign-in is implemented; the demo login never calls `/v1/login`.
+either backend enables authentication, it still requires a valid access token.
+Production uses Microsoft sign-in only; the demo login never calls `/v1/login`.
 Never rely on the UI bypass or frontend role checks to secure production APIs.
 
-SSO through the Control Plane and AD-group-based Admin/View authorization remain deferred to the
-final phase; application-level user management is out of scope.
+Entra registration and deployment configuration are required before real sign-in works.
+Application-level user management remains out of scope.

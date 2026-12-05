@@ -32,6 +32,7 @@ interface ResultsPanelProps {
 interface ColumnFilters {
     status: string;
     dagName: string;
+    criticality: string;
     taskName: string;
     taskStatus: string;
     businessUnit: string;
@@ -42,6 +43,7 @@ interface ColumnFilters {
 const initialFilters: ColumnFilters = {
     status: "",
     dagName: "",
+    criticality: "",
     taskName: "",
     taskStatus: "",
     businessUnit: "",
@@ -930,15 +932,18 @@ export default function ResultsPanel({
     // SELECTED TASK STATE
     // ==========================================
 
-    const [selectedTask, setSelectedTask] = useState<{
-        dag: Dag;
-        task: Task;
-    } | null>(null);
-
     const [popupTask, setPopupTask] = useState<{
         dag: Dag;
         task: Task;
     } | null>(null);
+
+    const [selectedTask, setSelectedTask] = useState<{
+        dag: Dag;
+        task: Task;
+    } | null>(null);
+    const [selectedTaskTab, setSelectedTaskTab] = useState<
+        "overview" | "history" | "dependency"
+    >("overview");
 
     const [popupTaskTab, setPopupTaskTab] = useState<
         "overview" | "history" | "dependency"
@@ -997,6 +1002,12 @@ export default function ResultsPanel({
                 filters.dagName.toLowerCase()
             );
 
+        const matchesCriticality =
+            !filters.criticality ||
+            (item.criticality || "N/A").toLowerCase().includes(
+                filters.criticality.toLowerCase()
+            );
+
         const matchesTaskName =
             !filters.taskName ||
             item.dagTaskName?.toLowerCase().includes(
@@ -1014,19 +1025,20 @@ export default function ResultsPanel({
 
         const matchesStartTime =
             !filters.startTime ||
-            item.date?.toLowerCase().includes(
+            (item.date || "N/A").toLowerCase().includes(
                 filters.startTime.toLowerCase()
             );
 
         const matchesDuration =
             !filters.duration ||
-            item.duration?.toLowerCase().includes(
+            (item.duration || "N/A").toLowerCase().includes(
                 filters.duration.toLowerCase()
             );
 
         return (
             matchesStatus &&
             matchesDagName &&
+            matchesCriticality &&
             matchesTaskName &&
             matchesTaskStatus &&
             matchesBusinessUnit &&
@@ -1057,10 +1069,10 @@ export default function ResultsPanel({
                 new Date(String(valueB)).getTime();
 
         } else if (sortConfig.key === "duration") {
-
             const getDuration = (value: unknown) => {
-                const match = String(value).match(/\d+(\.\d+)?/);
-                return match ? Number(match[0]) : 0;
+                const match = /^(\d+):(\d{2}):(\d{2}(?:\.\d+)?)$/.exec(String(value));
+                if (!match) return Number.parseFloat(String(value)) || 0;
+                return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
             };
 
             comparison = getDuration(valueA) - getDuration(valueB);
@@ -1110,38 +1122,17 @@ export default function ResultsPanel({
     };
 
     // ==========================================
-    // OPEN TASK DRAWER
-    // ==========================================
-
-    const handleSelectTask = (
-        dag: Dag,
-        task: Task
-    ) => {
-        onCloseDrawer();
-        setSelectedTask({ dag, task });
-
-        setActiveDrawerTab("overview");
-
-        setSelectedHistoricalRun(null);
-    };
-
-    // ==========================================
-    // CLOSE TASK DRAWER
-    // ==========================================
-
-    const handleCloseTaskDrawer = () => {
-        setSelectedTask(null);
-    };
-
-    // ==========================================
     // OPEN DAG DRAWER
     // ==========================================
 
     const handleSelectDag = (dag: Dag) => {
 
         setSelectedTask(null);
-
-        onSelectDag(dag);
+        onSelectDag({
+            ...dag,
+            date: dag.dagStartTime ?? dag.date,
+            duration: dag.dagDuration ?? dag.duration,
+        });
 
         setActiveDrawerTab("overview");
 
@@ -1164,8 +1155,8 @@ export default function ResultsPanel({
 
     useEffect(() => {
 
-        setSelectedTask(null);
         setSelectedHistoricalRun(null);
+        setSelectedTask(null);
 
     }, [filteredData]);
 
@@ -1238,7 +1229,7 @@ export default function ResultsPanel({
 
                     <div className="min-w-0 overflow-x-auto flex-1">
 
-                        <table className="w-full min-w-[850px] table-fixed text-left border-collapse">
+                        <table className="w-full min-w-[1050px] table-fixed text-left border-collapse">
 
                             {/* =====================================
                                 TABLE HEADER
@@ -1251,6 +1242,7 @@ export default function ResultsPanel({
                                     {[
                                         { label: "DAG STATUS", key: "status" },
                                         { label: "DAG NAME", key: "name" },
+                                        { label: "CRITICALITY", key: "criticality" },
                                         { label: "TASK NAME", key: "dagTaskName" },
                                         { label: "TASK STATUS", key: "dagTaskStatus" },
                                         { label: "BUSINESS UNIT", key: "businessUnit" },
@@ -1290,7 +1282,7 @@ export default function ResultsPanel({
                                 </tr>
 
                                 {/* =====================================
-                                    SIX COLUMN FILTERS
+                                    COLUMN FILTERS
                                 ===================================== */}
 
                                 <tr className="bg-white border-b border-slate-200">
@@ -1348,6 +1340,25 @@ export default function ResultsPanel({
                                                 )
                                             }
                                             placeholder="Search DAG..."
+                                            className="w-full min-w-0 border border-slate-300 rounded-md px-2 py-2 text-xs font-normal outline-none focus:ring-2 focus:ring-indigo-400"
+                                        />
+
+                                    </th>
+
+                                    {/* CRITICALITY FILTER */}
+
+                                    <th className="px-2 py-2">
+
+                                        <input
+                                            type="text"
+                                            value={filters.criticality}
+                                            onChange={e =>
+                                                handleFilterChange(
+                                                    "criticality",
+                                                    e.target.value
+                                                )
+                                            }
+                                            placeholder="Search Criticality..."
                                             className="w-full min-w-0 border border-slate-300 rounded-md px-2 py-2 text-xs font-normal outline-none focus:ring-2 focus:ring-indigo-400"
                                         />
 
@@ -1422,6 +1433,14 @@ export default function ResultsPanel({
                                                 Scheduled
                                             </option>
 
+                                            <option value="Queued">
+                                                Queued
+                                            </option>
+
+                                            <option value="None">
+                                                None
+                                            </option>
+
                                             <option value="Deferred">
                                                 Deferred
                                             </option>
@@ -1432,6 +1451,10 @@ export default function ResultsPanel({
 
                                             <option value="Removed">
                                                 Removed
+                                            </option>
+
+                                            <option value="N/A">
+                                                N/A
                                             </option>
 
                                         </select>
@@ -1459,11 +1482,31 @@ export default function ResultsPanel({
 
                                     {/* START TIME FILTER */}
 
-
+                                    <th className="px-2 py-2">
+                                        <input
+                                            type="text"
+                                            value={filters.startTime}
+                                            onChange={e =>
+                                                handleFilterChange("startTime", e.target.value)
+                                            }
+                                            placeholder="Search Time..."
+                                            className="w-full min-w-0 border border-slate-300 rounded-md px-2 py-2 text-xs font-normal outline-none focus:ring-2 focus:ring-indigo-400"
+                                        />
+                                    </th>
 
                                     {/* DURATION FILTER */}
 
-
+                                    <th className="px-2 py-2">
+                                        <input
+                                            type="text"
+                                            value={filters.duration}
+                                            onChange={e =>
+                                                handleFilterChange("duration", e.target.value)
+                                            }
+                                            placeholder="Search Duration..."
+                                            className="w-full min-w-0 border border-slate-300 rounded-md px-2 py-2 text-xs font-normal outline-none focus:ring-2 focus:ring-indigo-400"
+                                        />
+                                    </th>
 
                                 </tr>
 
@@ -1521,62 +1564,41 @@ export default function ResultsPanel({
 
                                             </td>
 
+                                            {/* CRITICALITY */}
+
+                                            <td className="px-2 py-3 text-xs text-slate-600 truncate">
+                                                {item.criticality || "N/A"}
+                                            </td>
+
                                             {/* TASK NAME */}
 
                                             <td className="px-2 py-3">
-
-                                                {item.dagTaskName ? (
-
+                                                {item.task ? (
                                                     <button
                                                         type="button"
                                                         onClick={() => {
-
-                                                            handleSelectTask(item, {
-                                                                id: 0,
-                                                                name: item.dagTaskName,
-                                                                hierarchyLevel: "N/A",
-                                                                status: item.dagTaskStatus,
-                                                                dagTaskStatus: item.dagTaskStatus,
-                                                                owner: "",
-                                                                startTime: "",
-                                                                endTime: "",
-                                                                duration: "",
-                                                            });
-
+                                                            if (item.task) {
+                                                                onCloseDrawer();
+                                                                setSelectedTask({ dag: item, task: item.task });
+                                                                setSelectedTaskTab("overview");
+                                                                setSelectedHistoricalRun(null);
+                                                            }
                                                         }}
-                                                        className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer text-left"
+                                                        className="text-xs font-semibold text-indigo-600 cursor-pointer hover:underline text-left"
                                                     >
                                                         {item.dagTaskName}
                                                     </button>
-
                                                 ) : (
-
-                                                    <span className="text-xs text-slate-400">
-                                                        N/A
-                                                    </span>
-
+                                                    <span className="text-xs text-slate-400">N/A</span>
                                                 )}
-
                                             </td>
 
                                             {/* STATUS */}
 
                                             <td className="px-2 py-3">
-                                                {item.dagTaskName ? (
-                                                    <span className="flex items-center gap-1.5 text-xs">
-
-                                                        <span className="truncate">
-                                                            {item.dagTaskStatus}
-                                                        </span>
-
-                                                    </span>
-                                                ) : (
-
-                                                    <span className="text-xs text-slate-400">
-                                                        N/A
-                                                    </span>
-
-                                                )}
+                                                <span className="text-xs text-slate-400">
+                                                    {item.dagTaskStatus}
+                                                </span>
                                             </td>
 
 
@@ -1607,7 +1629,7 @@ export default function ResultsPanel({
                                     <tr>
 
                                         <td
-                                            colSpan={6}
+                                            colSpan={8}
                                             className="px-4 py-8 text-center text-sm text-slate-500"
                                         >
                                             No records found. Try different search filters.
@@ -1730,26 +1752,15 @@ export default function ResultsPanel({
 
                     <div className="h-[550px] min-w-0 w-full self-start sticky top-4">
 
-                        {/* TASK DRAWER */}
-
                         {selectedTask ? (
-
                             <TaskDrawer
                                 dag={selectedTask.dag}
                                 task={selectedTask.task}
-                                onClose={handleCloseTaskDrawer}
-                                activeTab={
-                                    activeDrawerTab === "overview"
-                                        ? "overview"
-                                        : activeDrawerTab === "dependency" ? "dependency" : "history"
-                                }
-                                setActiveTab={setActiveDrawerTab}
+                                onClose={() => setSelectedTask(null)}
+                                activeTab={selectedTaskTab}
+                                setActiveTab={setSelectedTaskTab}
                             />
-
-                        ) : selectedDag ? (
-
-                            /* DAG DRAWER */
-
+                        ) : selectedDag && (
                             <DagDrawer
                                 dag={selectedDag}
                                 onClose={onCloseDrawer}
@@ -1760,8 +1771,7 @@ export default function ResultsPanel({
                                 setActiveTab={setActiveDrawerTab}
                                 onOpenTaskPopup={handleOpenTaskPopup}
                             />
-
-                        ) : null}
+                        )}
 
                     </div>
 

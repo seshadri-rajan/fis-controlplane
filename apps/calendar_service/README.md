@@ -97,6 +97,9 @@ before starting the API. Alembic creates the layout in
 [CalendarManagementSchema.sql](../../CalendarManagementSchema.sql); don't apply both.
 The prototype rule-generation and bootstrap jobs use a different schema and must not be pointed
 at the management database.
+The legacy local identity service has been removed. Bootstrap seeds reference data only;
+it no longer accepts `--admin-user` or `--admin-email` or creates users and passwords.
+API authentication uses the external OAuth provider, not a local user database.
 
 ## Enable OAuth
 
@@ -194,6 +197,10 @@ dates in one request, and returns a conflict if that name already exists.
 Before saving, the UI calls `POST /v1/calendars/upload/verify`. The response reports each row's
 original value, normalized date when valid, `valid` flag, and any row errors. The upload endpoint
 repeats validation before writing, so a client cannot bypass the checks.
+Workbook parsing runs in a worker thread and streams date rows rather than rereading the
+worksheet for each cell. Malformed ZIP/XLSX contents, including invalid workbook or worksheet
+XML, produce an invalid verification response; the upload endpoint rejects them with HTTP 400
+without changing stored dates.
 
 `GET /v1/calendars/{calendar_name}/export` downloads all stored dates as an Excel workbook with
 `YYYY-MM-DD` values.

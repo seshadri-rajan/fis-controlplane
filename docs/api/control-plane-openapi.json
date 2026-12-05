@@ -19,39 +19,24 @@
         ],
         "parameters": [
           {
-            "name": "source",
+            "name": "date",
             "in": "query",
-            "required": false,
+            "required": true,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Source"
+              "type": "string",
+              "format": "date",
+              "title": "Date"
             }
           },
           {
-            "name": "dag_id",
+            "name": "dag_pattern",
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 250
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Dag Id"
+              "type": "string",
+              "maxLength": 250,
+              "default": "%",
+              "title": "Dag Pattern"
             }
           },
           {
@@ -582,6 +567,41 @@
               }
             ],
             "title": "Task Status"
+          },
+          "task_start_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Start Date"
+          },
+          "task_end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task End Date"
+          },
+          "task_elapsed_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Elapsed Time"
           },
           "run_id": {
             "anyOf": [

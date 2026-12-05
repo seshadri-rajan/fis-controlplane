@@ -9,7 +9,6 @@ let format;
 let runModel;
 let workbookApi;
 let authConfig;
-let removeLegacyMockWorker;
 
 before(async () => {
   process.env.VITE_AUTH_ENABLED = "false";
@@ -21,7 +20,6 @@ before(async () => {
   });
   client = await server.ssrLoadModule("/src/lib/api/client.ts");
   authConfig = await server.ssrLoadModule("/src/features/auth/authConfig.ts");
-  ({ removeLegacyMockWorker } = await server.ssrLoadModule("/src/lib/api/removeLegacyMockWorker.ts"));
   workbookApi = await server.ssrLoadModule("/src/lib/api/calendarWorkbook.ts");
   format = await server.ssrLoadModule("/src/features/home/format.ts");
   runModel = await server.ssrLoadModule("/src/features/home/runModel.ts");
@@ -66,37 +64,18 @@ test("development demo login is frontend-only and keeps no bearer token", async 
     removeItem: (key) => stored.delete(key),
   };
   try {
-    const user = await client.login("admin", "password123");
+    const user = await client.login("admin");
     assert.deepEqual(user.roles, ["ADMIN"]);
     assert.deepEqual(await client.restoreSession(), user);
     assert.equal(JSON.parse(stored.get("calendar-session")).token, null);
-    await assert.rejects(client.login("admin", "wrong"), { status: 401 });
-    await assert.rejects(client.login("disabled1", "password123"), { status: 403 });
+    await assert.rejects(client.login("unknown"), { status: 401 });
+    await assert.rejects(client.login("disabled1"), { status: 403 });
     await client.logout();
     assert.equal(await client.restoreSession(), null);
   } finally {
     globalThis.fetch = originalFetch;
     globalThis.sessionStorage = originalStorage;
   }
-});
-
-test("legacy worker cleanup unregisters only the old mock worker and reports active control", async () => {
-  let removed = 0;
-  const old = { scriptURL: "http://localhost/mockServiceWorker.js" };
-  const unrelated = { scriptURL: "http://localhost/other-worker.js" };
-  const registration = (active, unregister) => ({ active, waiting: null, installing: null, unregister });
-  const serviceWorker = {
-    controller: old,
-    getRegistrations: async () => [
-      registration(old, async () => { removed++; return true; }),
-      registration(unrelated, async () => { throw new Error("Unrelated worker removed"); }),
-    ],
-  };
-  assert.equal(await removeLegacyMockWorker(serviceWorker, "http://localhost"), true);
-  assert.equal(removed, 1);
-  serviceWorker.controller = null;
-  serviceWorker.getRegistrations = async () => [registration(old, async () => false)];
-  await assert.rejects(removeLegacyMockWorker(serviceWorker, "http://localhost"), /Could not remove/);
 });
 
 after(async () => {

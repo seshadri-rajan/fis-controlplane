@@ -135,6 +135,12 @@ export interface components {
             task_id?: string | null;
             /** Task Status */
             task_status?: ("none" | "scheduled" | "queued" | "running" | "success" | "restarting" | "failed" | "up_for_retry" | "up_for_reschedule" | "upstream_failed" | "skipped" | "deferred" | "removed") | null;
+            /** Task Start Date */
+            task_start_date?: string | null;
+            /** Task End Date */
+            task_end_date?: string | null;
+            /** Task Elapsed Time */
+            task_elapsed_time?: string | null;
             /** Run Id */
             run_id: string | null;
             /** State */
@@ -364,9 +370,9 @@ export type $defs = Record<string, never>;
 export interface operations {
     searchDags: {
         parameters: {
-            query?: {
-                source?: string | null;
-                dag_id?: string | null;
+            query: {
+                date: string;
+                dag_pattern?: string;
                 task_id?: string | null;
                 business_unit?: ("FFIO" | "AMT" | "LAB") | null;
                 application_id?: string | null;

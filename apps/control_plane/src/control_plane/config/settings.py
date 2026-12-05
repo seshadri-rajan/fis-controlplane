@@ -21,6 +21,13 @@ DEFAULT_ACCESS_POLICIES: dict[ControlPlaneOperation, AccessPolicy] = {
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="CONTROL_PLANE_", env_file=".env", extra="ignore")
 
+    db_url: str = "postgresql+asyncpg://localhost:5432/control_plane"
+    db_schema: str = Field(
+        default="controlplane", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", max_length=63
+    )
+    db_dag_info_function: str = Field(
+        default="get_dag_info", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", max_length=63
+    )
     auth_enabled: bool = False
     oauth_mode: Literal["jwt", "introspection"] = "jwt"
     oauth_issuer: str = ""

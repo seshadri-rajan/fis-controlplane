@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from control_plane.api.auth import TokenVerifier
-from control_plane.api.ui.metadata import router as metadata_router
+from control_plane.api.v1.metadata import router as metadata_router
 from control_plane.config.settings import get_settings
 
 logger = logging.getLogger(__name__)

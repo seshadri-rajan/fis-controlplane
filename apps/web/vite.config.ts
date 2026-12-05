@@ -4,6 +4,14 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    rollupOptions: {
+      input: {
+        main: "index.html",
+        redirect: "redirect.html",
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {
