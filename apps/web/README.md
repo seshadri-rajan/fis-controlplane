@@ -68,10 +68,29 @@ Vite, TypeScript, TanStack Query, shadcn/ui (Radix + Tailwind).
 
 ## Deployment
 
-Serve the built SPA with a fallback for `/controlPlane` routes and a same-origin reverse proxy:
-route `/v1/dags` and `/v1/{source}/dags/...` to the Control Plane and calendar requests to
-the Calendar Service. Configure backend authentication and the UI sign-in integration before
-production; the current UI does not obtain OAuth access tokens.
+Serve the built SPA with a fallback for `/controlPlane` routes and a same-origin reverse proxy to
+the Python backend. The backend listens on HTTPS port 8000. Configure backend authentication and
+Microsoft Entra sign-in before production; the UI obtains per-API access tokens when sign-in is enabled.
+
+Set `PYTHON_BACKEND_HOST` in a runtime env file to a hostname resolvable from the web container and
+matching the backend certificate. The proxy verifies upstream TLS using the system CA bundle by
+default. For a private CA, set `PYTHON_BACKEND_CA_FILE` to its path in the container and mount the
+CA file read-only. For example, copy `docker.env.example` to `docker.env`, edit the hostname, then
+build and run from the repository root:
+
+```powershell
+Copy-Item apps/web/docker.env.example apps/web/docker.env
+# Edit apps/web/docker.env and set PYTHON_BACKEND_HOST.
+docker build -f apps/web/Dockerfile -t fis-web apps/web
+docker run --rm --env-file apps/web/docker.env -p 8080:80 fis-web
+```
+
+For a private CA, add a read-only mount such as
+`--mount "type=bind,source=C:\path\to\backend-ca.crt,target=/etc/nginx/certs/backend-ca.crt,readonly"`
+and set `PYTHON_BACKEND_CA_FILE=/etc/nginx/certs/backend-ca.crt` in the env file. The image proxies
+`/api`, `/v1`, and `/health` to the backend and serves the SPA for other paths. Vite settings are
+embedded at build time; pass `VITE_AUTH_ENABLED=true` and the required public `VITE_ENTRA_*` values
+as Docker build arguments when enabling Microsoft sign-in. Do not pass client secrets.
 
 ## Running
 

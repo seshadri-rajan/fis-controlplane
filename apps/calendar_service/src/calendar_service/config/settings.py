@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     db_user: str | None = None
     db_password: SecretStr | None = None
     db_schema: str = Field(
-        default="controlplane", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", max_length=63
+        default="calendar", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", max_length=63
     )
     db_run_dates_function: str = Field(
         default="get_run_dates", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", max_length=63

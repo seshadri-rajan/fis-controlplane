@@ -9,8 +9,6 @@ dependencies = []
 members = [
     "apps/calendar_service",
     "apps/control_plane",
-    "packages/calendar_core",
-    "packages/airflow_calendar_plugin",
 ]
 
 [tool.uv.sources]

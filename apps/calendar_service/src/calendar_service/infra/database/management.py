@@ -120,7 +120,7 @@ class ManagedCalendarRepository:
     async def get_run_dates(self, run_calendar: str, exclude_calendar: str) -> list[date]:
         """Return the dates produced by the database's get_run_dates function."""
         rows = await self.session.scalars(
-            text(f"SELECT * FROM {function}(:run_calendar, :exclude_calendar)"),
+            text(f"SELECT * FROM {get_settings().db_schema}.{get_settings().db_run_dates_function}(:run_calendar, :exclude_calendar)"),
             {"run_calendar": run_calendar, "exclude_calendar": exclude_calendar},
         )
         return list(rows)

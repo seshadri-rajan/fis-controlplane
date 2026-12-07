@@ -9,6 +9,44 @@ API, or API-key fallback. The web app uses `/v1`; the Airflow client has not bee
 Metadata and run-history APIs are served by the separate
 [Control Plane](../control_plane/README.md).
 
+## Container deployment
+
+Build from the repository root so the image includes the local `calendar_core` package:
+
+```powershell
+docker build -f apps\calendar_service\Dockerfile -t calendar-service .
+```
+
+Provide database and OAuth settings through your deployment environment or a protected env file.
+The image enables authentication and disables automatic schema creation by default; configure
+OAuth as described below. Mount a PEM certificate chain and its private key at
+`/run/secrets/tls.crt` and `/run/secrets/tls.key`. They must be readable by container UID 10001.
+Use a certificate trusted by clients and valid for the service hostname; do not bake certificates
+or keys into the image. For a fresh PostgreSQL database, run the migration once before starting
+the API, then publish HTTPS port 8000:
+
+```powershell
+docker run --rm --env-file .env calendar-service alembic upgrade head
+docker run --rm --env-file .env -p 8000:8000 `
+  --mount "type=bind,source=C:\path\to\tls.crt,target=/run/secrets/tls.crt,readonly" `
+  --mount "type=bind,source=C:\path\to\tls.key,target=/run/secrets/tls.key,readonly" `
+  calendar-service
+```
+
+The container fails to start if the certificate or key is missing or invalid; it does not serve
+plain HTTP. Replace the example paths with your certificate files. Connect to
+`https://<service-host>:8000/health`, and configure clients, reverse proxies, and load balancer
+health checks to use HTTPS and trust the certificate's issuing CA. In Kubernetes, mount a TLS
+Secret at `/run/secrets` with `tls.crt` and `tls.key`, and ensure the key is readable by UID
+10001. Reload renewed certificates by restarting the container.
+
+Environment values in the env file override the image defaults. Never disable authentication
+when exposing the service to untrusted clients. For local SQLite use, set
+`CALENDAR_DB_BACKEND=sqlite`, `CALENDAR_DB_NAME=/data/calendar.db`, and explicitly set
+`CALENDAR_AUTO_CREATE_SCHEMA=true` and `CALENDAR_AUTH_ENABLED=false`. Mount a writable volume at
+`/data` to persist the database; it must be writable by container UID 10001. The image does not
+include `.env` or database files.
+
 ## Run locally
 
 From the repository root, install dependencies with either `uv sync` or:
@@ -18,7 +56,8 @@ py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Then start the service using the command for your setup:
+The following local-only commands still use HTTP and are compatible with the web development
+proxy. Then start the service using the command for your setup:
 
 ```powershell
 $env:CALENDAR_AUTH_ENABLED = "false"
@@ -55,6 +94,8 @@ env:
         key: host
   - name: CALENDAR_DB_PORT
     value: "5432"
+  - name: CALENDAR_DB_SCHEMA
+    value: "calendar"
   - name: CALENDAR_DB_NAME
     valueFrom:
       secretKeyRef:
@@ -79,22 +120,24 @@ env:
 Create the referenced Secret separately. Configure the required OAuth settings before starting
 with authentication enabled.
 
-Calendar date lookups use stored dates directly with SQLite, including optional exclusions.
-With PostgreSQL they call `controlplane.get_run_dates`, which must be supplied by the database.
-Configure its schema and function name in `.env` with `CALENDAR_DB_SCHEMA` (default
-`controlplane`) and `CALENDAR_DB_RUN_DATES_FUNCTION` (default `get_run_dates`). Environment
-variables override `.env`. These settings affect only this function call, not the schema used
-for the calendar tables. Each name must be an ASCII SQL identifier (a letter or underscore
-followed by letters, digits, or underscores), at most 63 characters.
-Names are quoted and case-sensitive; calendar names remain bound query parameters.
-The function must already exist and accept the run calendar name and an optional exclusion
-calendar name, returning dates. Changing these settings does not create database objects.
-Restart the service after changing them.
+`CALENDAR_DB_SCHEMA` selects the PostgreSQL schema for the calendar tables and Alembic version
+table; it defaults to `calendar`. SQLite tables remain unqualified. The schema name must be an
+ASCII SQL identifier (a letter or underscore followed by letters, digits, or underscores), at
+most 63 characters. Names are case-sensitive. Environment variables override `.env`; restart
+the service after changing the setting.
 
-For deployment, configure a **fresh** PostgreSQL database using the settings above and set
-`CALENDAR_AUTO_CREATE_SCHEMA=false`. From `apps\calendar_service`, run `uv run alembic upgrade head`
+Date lookups call the unqualified database function `GET_RUN_DATES`, which must already exist
+on the database search path and accept the run calendar name and optional exclusion calendar
+name, returning dates. `CALENDAR_DB_SCHEMA` does not change the function's search path.
+
+For deployment, configure a **fresh** PostgreSQL database using the settings above, create the
+configured schema in advance, and set `CALENDAR_AUTO_CREATE_SCHEMA=false`. From
+`apps\calendar_service`, run `uv run alembic upgrade head`
 before starting the API. Alembic creates the layout in
 [CalendarManagementSchema.sql](../../CalendarManagementSchema.sql); don't apply both.
+For an existing deployment, move the calendar tables and `alembic_version` into the configured
+schema before deploying this change. Changing the setting does not move existing data. The
+database role needs access to the schema and the tables.
 The prototype rule-generation and bootstrap jobs use a different schema and must not be pointed
 at the management database.
 The legacy local identity service has been removed. Bootstrap seeds reference data only;
