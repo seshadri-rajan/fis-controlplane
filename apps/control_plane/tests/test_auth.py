@@ -3,7 +3,9 @@ from datetime import UTC, datetime, timedelta
 import jwt
 import pytest
 from control_plane.api.auth import InvalidToken, ProviderUnavailable
+from control_plane.api.schemas.metadata import TotalCount
 from control_plane.config.settings import get_settings
+from control_plane.infra.database.metadata_repository import MetadataRepository
 from control_plane.main import app
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
@@ -15,6 +17,11 @@ def client(monkeypatch):
     monkeypatch.setenv("CONTROL_PLANE_OAUTH_ISSUER", "https://issuer.example")
     monkeypatch.setenv("CONTROL_PLANE_OAUTH_AUDIENCE", "metadata-api")
     monkeypatch.setenv("CONTROL_PLANE_OAUTH_JWKS_URL", "https://issuer.example/keys")
+
+    async def empty_search(self, **_filters):
+        return [], TotalCount(total_records=0)
+
+    monkeypatch.setattr(MetadataRepository, "search_dags", empty_search)
     get_settings.cache_clear()
     with TestClient(app) as test_client:
         yield test_client
@@ -31,7 +38,12 @@ def test_metadata_requires_bearer_token(client, monkeypatch) -> None:
     assert client.get("/v1/dags", headers={"Authorization": "Bearer invalid"}).status_code == 401
 
     monkeypatch.setattr(app.state.token_verifier, "verify", lambda _token: {"sub": "viewer"})
-    assert client.get("/v1/dags", headers={"Authorization": "Bearer valid"}).status_code == 200
+    assert (
+        client.get(
+            "/v1/dags?date=2026-12-05", headers={"Authorization": "Bearer valid"}
+        ).status_code
+        == 200
+    )
 
 
 def test_identity_provider_failure_is_not_reported_as_empty_results(client, monkeypatch) -> None:
@@ -57,7 +69,7 @@ def test_metadata_verifies_jwt_signature_and_audience(client, monkeypatch) -> No
 
     def request_token(token_claims):
         token = jwt.encode(token_claims, key, algorithm="RS256", headers={"kid": "test-key"})
-        return client.get("/v1/dags", headers={"Authorization": f"Bearer {token}"})
+        return client.get("/v1/dags?date=2026-12-05", headers={"Authorization": f"Bearer {token}"})
 
     assert request_token(claims).status_code == 200
     assert request_token({**claims, "aud": "other-api"}).status_code == 401
@@ -88,8 +100,8 @@ def test_configured_roles_for_metadata_endpoints(client, monkeypatch) -> None:
         "/v1/dags", "/v1/FFIO/dags/x", "/v1/FFIO/dags/x/tasks/y",
     ):
         assert client.get(path).status_code == 401
-    assert client.get("/v1/dags", headers=headers("writers")).status_code == 403
-    assert client.get("/v1/dags", headers=headers("readers")).status_code == 200
+    assert client.get("/v1/dags?date=2026-12-05", headers=headers("writers")).status_code == 403
+    assert client.get("/v1/dags?date=2026-12-05", headers=headers("readers")).status_code == 200
     assert client.get("/v1/FFIO/dags/x", headers=headers("readers")).status_code == 403
     assert client.get("/v1/FFIO/dags/x", headers=headers("writers")).status_code == 404
     assert client.get("/health").status_code == 200
@@ -103,10 +115,15 @@ def test_configured_roles_for_metadata_endpoints(client, monkeypatch) -> None:
 def test_disabled_auth_bypasses_access_policy(monkeypatch) -> None:
     monkeypatch.setenv("CONTROL_PLANE_AUTH_ENABLED", "false")
     monkeypatch.setenv("CONTROL_PLANE_ACCESS_POLICIES", '{"search_dags":["ADMIN"]}')
+
+    async def empty_search(self, **_filters):
+        return [], TotalCount(total_records=0)
+
+    monkeypatch.setattr(MetadataRepository, "search_dags", empty_search)
     get_settings.cache_clear()
     try:
         with TestClient(app) as test_client:
-            assert test_client.get("/v1/dags").status_code == 200
+            assert test_client.get("/v1/dags?date=2026-12-05").status_code == 200
     finally:
         get_settings.cache_clear()
 

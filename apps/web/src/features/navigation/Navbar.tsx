@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { authEnabled } from "../auth/authConfig";
 import { useAuth } from "../auth/AuthProvider";
@@ -17,11 +18,17 @@ const itemClass = ({ isActive }: { isActive: boolean }) =>
 function UserBadge() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
+  const [error, setError] = useState<string | null>(null);
   if (!user) return null;
 
   const handleSignOut = async () => {
-    await signOut();
-    navigate(HOME_PATH, { replace: true });
+    setError(null);
+    try {
+      await signOut();
+      navigate(HOME_PATH, { replace: true });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Sign out failed.");
+    }
   };
 
   return (
@@ -39,6 +46,7 @@ function UserBadge() {
           Sign out
         </button>
       )}
+      {error && <span role="alert" className="text-rose-300">{error}</span>}
     </div>
   );
 }

@@ -11,6 +11,7 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from pydantic import ValidationError
 from python_multipart.exceptions import MultipartParseError
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
@@ -58,12 +59,9 @@ def _verification_error(year: int, message: str) -> UploadVerificationResponse:
 def verify_dates(
     raw: bytes, year: int, *, amend: bool
 ) -> UploadVerificationResponse:
+    workbook = None
     try:
         workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=False)
-    except (InvalidFileException, OSError, ValueError, zipfile.BadZipFile):
-        return _verification_error(year, "The file must be a valid .xlsx workbook.")
-
-    try:
         if len(workbook.worksheets) != 1:
             return _verification_error(year, "The workbook must contain exactly one worksheet.")
         sheet = workbook.worksheets[0]
@@ -95,8 +93,9 @@ def verify_dates(
 
         items: list[UploadVerificationItem] = []
         first_row_by_date: dict[date, int] = {}
-        for row_number in range(2, sheet.max_row + 1):
-            cell = sheet.cell(row_number, 1)
+        for row_number, (cell,) in enumerate(
+            sheet.iter_rows(min_row=2, max_col=1), start=2
+        ):
             value = cell.value
             display_value: str | None = None
             parsed_date: date | None = None
@@ -153,8 +152,11 @@ def verify_dates(
             errors.append("The worksheet must contain at least one date.")
         is_valid = not errors and all(item.valid for item in items)
         return UploadVerificationResponse(year=year, valid=is_valid, items=items, errors=errors)
+    except (InvalidFileException, KeyError, OSError, SyntaxError, ValueError, zipfile.BadZipFile):
+        return _verification_error(year, "The file must be a valid .xlsx workbook.")
     finally:
-        workbook.close()
+        if workbook is not None:
+            workbook.close()
 
 
 def _validate_upload_year(year: int) -> None:
@@ -223,13 +225,13 @@ async def verify_upload(
     amend: bool = False,
 ) -> UploadVerificationResponse:
     year, raw = await _read_upload_parts(request, limit)
-    return verify_dates(raw, year, amend=amend)
+    return await run_in_threadpool(verify_dates, raw, year, amend=amend)
 
 
 async def read_upload(request: Request, limit: int) -> tuple[int, list[date]]:
     year, raw = await _read_upload_parts(request, limit)
     _validate_upload_year(year)
-    verification = verify_dates(raw, year, amend=False)
+    verification = await run_in_threadpool(verify_dates, raw, year, amend=False)
     if not verification.valid:
         raise HTTPException(
             400, "Upload verification failed. Fix all invalid rows before uploading."

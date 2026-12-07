@@ -4,22 +4,25 @@ These are handover deliverables (D-05): Fidelity runs them after the engagement 
 behaviour needs to be pinned down rather than assumed.
 """
 
+from argparse import Namespace
 from collections.abc import AsyncIterator
 from datetime import date
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 from calendar_service.domain.modules.calendar.entity import (
     Calendar,
     CalendarKind,
 )
-from calendar_service.infra.database.models import Base, CalendarRule, HolidayCalendar
+from calendar_service.infra.database.models import AppUser, Base, CalendarRule, HolidayCalendar
 from calendar_service.infra.database.repositories.audit import AuditRepository
 from calendar_service.infra.database.repositories.calendar import CalendarRepository
+from calendar_service.jobs import bootstrap
 from calendar_service.jobs.check_coverage import check
 from calendar_service.jobs.generate_year import generate
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 MON_TO_FRI = [0, 1, 2, 3, 4]
 
@@ -57,6 +60,30 @@ async def session() -> AsyncIterator:
         yield session
 
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_seeds_reference_data_without_local_accounts(session, monkeypatch, capsys):
+    monkeypatch.setattr(bootstrap, "create_all", AsyncMock())
+    monkeypatch.setattr(
+        bootstrap, "get_session_factory",
+        lambda: async_sessionmaker(session.bind, expire_on_commit=False),
+    )
+    args = Namespace(holiday_calendar="BOOTSTRAP", region="TEST")
+
+    assert await bootstrap.run(args) == 0
+    assert await bootstrap.run(args) == 0
+
+    assert await session.scalar(select(func.count()).select_from(AppUser)) == 0
+    assert await session.scalar(
+        select(func.count()).select_from(HolidayCalendar).where(
+            HolidayCalendar.holiday_calendar_nm == "BOOTSTRAP"
+        )
+    ) == 1
+    output = capsys.readouterr().out
+    assert "calendar rules seeded:" in output
+    assert "admin user:" not in output
+    assert "password:" not in output
 
 
 # --- generate_year ---

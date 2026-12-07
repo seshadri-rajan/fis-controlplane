@@ -1,7 +1,8 @@
-from datetime import UTC, datetime
+import asyncio
+from datetime import UTC, date, datetime
 
 import pytest
-from control_plane.api.metadata_schemas import (
+from control_plane.api.schemas.metadata import (
     DagDetails,
     DagHistoryRun,
     DagRun,
@@ -29,12 +30,18 @@ def client(monkeypatch):
     get_settings.cache_clear()
 
 
-def test_metadata_search_returns_empty_repository_results(client) -> None:
+def test_metadata_search_returns_empty_repository_results(client, monkeypatch) -> None:
+    async def search_dags(self, **filters):
+        assert filters["dag_pattern"] == "parent_dag"
+        assert filters["date"] == date(2026, 12, 5)
+        return [], TotalCount(total_records=0)
+
+    monkeypatch.setattr(MetadataRepository, "search_dags", search_dags)
     search = client.get(
         "/v1/dags",
         params={
-            "source": "FFIO",
-            "dag_id": "parent_dag",
+            "dag_pattern": "parent_dag",
+            "date": "2026-12-05",
             "business_unit": "FFIO",
             "application_id": "app-1",
             "dag_run_status": "success",
@@ -66,7 +73,8 @@ def test_demo_run_history_routes_are_removed(client) -> None:
 
 def test_metadata_search_returns_repository_runs_and_counts(client, monkeypatch) -> None:
     async def search_dags(self, **filters):
-        assert filters["dag_id"] == "parent"
+        assert filters["dag_pattern"] == "parent"
+        assert filters["date"] == date(2026, 12, 5)
         return [
             DagRun(
                 source="FFIO",
@@ -85,7 +93,7 @@ def test_metadata_search_returns_repository_runs_and_counts(client, monkeypatch)
         ], TotalCount(total_records=1, success=1, failed=1)
 
     monkeypatch.setattr(MetadataRepository, "search_dags", search_dags)
-    response = client.get("/v1/dags", params={"dag_id": "parent"})
+    response = client.get("/v1/dags", params={"dag_pattern": "parent", "date": "2026-12-05"})
     assert response.status_code == 200
     result = response.json()
     assert result["items"][0]["run_id"] == "run-1"
@@ -115,7 +123,7 @@ def test_metadata_search_returns_dag_without_run(client, monkeypatch) -> None:
         ], TotalCount(total_records=1)
 
     monkeypatch.setattr(MetadataRepository, "search_dags", search_dags)
-    response = client.get("/v1/dags")
+    response = client.get("/v1/dags", params={"date": "2026-12-05"})
     assert response.status_code == 200
     item = response.json()["items"][0]
     assert item["dag_id"] == "no-runs"
@@ -274,11 +282,81 @@ def test_metadata_openapi_contains_source_and_dag_context_parameters(client) -> 
     assert {parameter["name"] for parameter in parameters} == {"source", "dag_id", "task_id"}
     assert all(parameter["in"] == "path" for parameter in parameters)
     assert paths[task_path]["get"]["operationId"] == "getTaskDetails"
-    search_params = {parameter["name"] for parameter in paths["/v1/dags"]["get"]["parameters"]}
-    assert {"source", "dag_id", "task_id", "business_unit", "application_id"} <= search_params
+    search_parameters = paths["/v1/dags"]["get"]["parameters"]
+    search_params = {parameter["name"] for parameter in search_parameters}
+    assert {"dag_pattern", "date", "task_id", "business_unit", "application_id"} <= search_params
+    assert next(parameter for parameter in search_parameters if parameter["name"] == "date")[
+        "required"
+    ]
     assert paths["/v1/dags"]["get"]["security"] == [{"bearerAuth": []}]
 
 
 def test_metadata_search_validates_pagination_and_run_state(client) -> None:
-    assert client.get("/v1/dags", params={"page": 0}).status_code == 400
-    assert client.get("/v1/dags", params={"dag_run_status": "unknown"}).status_code == 400
+    assert client.get("/v1/dags", params={"page": 0, "date": "2026-12-05"}).status_code == 400
+    assert (
+        client.get(
+            "/v1/dags", params={"dag_run_status": "unknown", "date": "2026-12-05"}
+        ).status_code
+        == 400
+    )
+
+
+@pytest.mark.parametrize("business_date_column", ["business_date", "busoness_date"])
+def test_repository_calls_database_function_and_maps_dag_search_rows(
+    business_date_column,
+) -> None:
+    row = {
+        "dag_id": "parent",
+        "support_group": "FFIO",
+        "severity": "High",
+        "task_id": "task-1",
+        "task_state": "success",
+        "task_start_date": datetime(2026, 12, 5, 1, 0, 1, tzinfo=UTC),
+        "task_end_date": datetime(2026, 12, 5, 1, 0, 4, tzinfo=UTC),
+        "dag_run_id": "run-1",
+        "dag_run_state": "success",
+        business_date_column: date(2026, 12, 5),
+        "dag_run_start_date": datetime(2026, 12, 5, 1, tzinfo=UTC),
+        "dag_run_end_dae": datetime(2026, 12, 5, 1, 0, 5, tzinfo=UTC),
+        "next_run": None,
+        "application_id": "app-1",
+    }
+
+    class Result:
+        def mappings(self):
+            return self
+
+        def all(self):
+            return [row, {**row, "dag_id": "other", "support_group": "AMT"}]
+
+    class Session:
+        async def execute(self, statement, params):
+            assert "controlplane.get_dag_info(:dag_pattern, :date)" in str(statement)
+            assert params == {
+                "dag_pattern": "parent%",
+                "date": date(2026, 12, 5),
+            }
+            return Result()
+
+    repository = MetadataRepository(Session())
+    items, total_count = asyncio.run(
+        repository.search_dags(
+            dag_pattern="parent%",
+            date=date(2026, 12, 5),
+            business_unit="FFIO",
+            task_id="TASK-",
+            application_id="app-1",
+            dag_run_status=None,
+            page=1,
+            limit=20,
+        )
+    )
+
+    assert items[0].source == "FFIO"
+    assert items[0].business_unit == "FFIO"
+    assert items[0].criticality == "High"
+    assert items[0].run_id == "run-1"
+    assert items[0].logical_date == datetime(2026, 12, 5, tzinfo=UTC)
+    assert items[0].elapsed_time == "00:00:05"
+    assert items[0].task_elapsed_time == "00:00:03"
+    assert total_count.total_records == total_count.success == 1

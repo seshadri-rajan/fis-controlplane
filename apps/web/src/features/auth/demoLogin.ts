@@ -8,11 +8,11 @@ const roles: Record<string, string> = {
   uploader1: "UPLOADER",
 };
 
-export function demoLogin(userName: string, password: string): AuthUser | "disabled" | null {
-  if (userName === "disabled1" && password === "password123") {
+export function demoLogin(userName: string): AuthUser | "disabled" | null {
+  if (userName === "disabled1") {
     return "disabled";
   }
   const role = Object.hasOwn(roles, userName) ? roles[userName] : undefined;
-  if (!role || password !== "password123") return null;
+  if (!role) return null;
   return { id: userName, user_name: userName, roles: [role] };
 }

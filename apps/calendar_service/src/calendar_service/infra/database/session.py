@@ -14,7 +14,12 @@ from .models import Base
 @lru_cache
 def get_engine() -> AsyncEngine:
     settings = get_settings()
-    return create_async_engine(settings.db_url, echo=settings.db_echo, future=True)
+    options = {}
+    if settings.db_backend == "postgresql":
+        options["schema_translate_map"] = {None: settings.db_schema}
+    return create_async_engine(
+        settings.db_url, echo=settings.db_echo, future=True, execution_options=options
+    )
 
 
 @lru_cache

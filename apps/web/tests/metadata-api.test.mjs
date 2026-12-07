@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { createServer } from "vite";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 let server;
 let api;
 let adapters;
 let home;
+let ResultsPanel;
 
 before(async () => {
   process.env.VITE_AUTH_ENABLED = "true";
@@ -17,8 +21,9 @@ before(async () => {
   api = await server.ssrLoadModule("/src/lib/api/metadata.ts");
   adapters = await server.ssrLoadModule("/src/features/metadata/adapters.ts");
   home = await server.ssrLoadModule("/src/features/home/metadataDashboard.ts");
+  ResultsPanel = (await server.ssrLoadModule("/src/features/metadata/ResultsPanel.tsx")).default;
   globalThis.sessionStorage = {
-    getItem: () => JSON.stringify({ token: "test-token", user: {} }),
+    getItem: () => JSON.stringify({ token: null, user: {}, kind: "development-demo" }),
   };
 });
 
@@ -26,16 +31,16 @@ after(async () => {
   await server.close();
 });
 
-test("search queries DAG and task names, follows pages, and deduplicates by source", async () => {
+test("search uses five-character prefixes, follows pages, and keeps DAG and task results separately", async () => {
   const calls = [];
-  const item = (source, dagId, taskId = null) => ({
+  const item = (source, dagId, taskId = null, startDate = null, runId = "run-1") => ({
     source,
     dag_id: dagId,
     business_unit: "FFIO",
-    run_id: "run-1",
+    run_id: runId,
     state: "success",
     criticality: "High",
-    start_date: null,
+    start_date: startDate,
     end_date: null,
     elapsed_time: null,
     ...(taskId ? { task_id: taskId } : {}),
@@ -43,25 +48,71 @@ test("search queries DAG and task names, follows pages, and deduplicates by sour
   globalThis.fetch = async (path, options) => {
     const url = new URL(path, "http://localhost");
     calls.push(url);
-    assert.equal(options.headers.Authorization, "Bearer test-token");
+    assert.equal(options.headers.Authorization, undefined);
     const taskSearch = url.searchParams.has("task_id");
     const page = Number(url.searchParams.get("page"));
-    const rows = taskSearch ? [item("FFIO", "alpha", "task-a")] :
-      page === 1 ? [item("FFIO", "alpha")] : [item("AMT", "alpha")];
-    return Response.json({ items: rows, total_count: { total_records: taskSearch ? 1 : 2 } });
+    const rows = taskSearch
+      ? [
+          { ...item("FFIO", "alpha", "task-a", "2026-12-05T10:00:00Z", "run-1"),
+            task_status: "failed", task_start_date: "2026-12-05T10:01:00Z", task_elapsed_time: "00:00:10" },
+          { ...item("FFIO", "alpha", "task-a", "2026-12-05T12:00:00Z", "run-2"),
+            task_status: "success", task_start_date: "2026-12-05T12:01:00Z", task_elapsed_time: "00:00:20" },
+          { ...item("FFIO", "alpha", "task-b", "2026-12-05T12:00:00Z", "run-2"),
+            task_status: "running" },
+        ]
+      : page === 1
+        ? [item("FFIO", "alpha", null, "2026-12-05T10:00:00Z")]
+        : [item("AMT", "alpha", null, "2026-12-05T11:00:00Z")];
+    return Response.json({ items: rows, total_count: { total_records: taskSearch ? 3 : 2 } });
   };
 
-  const result = await api.searchMetadata({ name: "alpha & beta", businessUnit: "FFIO", applicationId: "app" });
+  const result = await api.searchMetadata({
+    name: "alpha & beta",
+    businessUnit: "FFIO",
+    applicationId: "app",
+    date: "2026-12-05",
+  });
   assert.equal(calls.length, 3);
+  assert.ok(calls.every((url) => url.searchParams.get("date") === "2026-12-05"));
   assert.ok(calls.every((url) => url.searchParams.get("business_unit") === "FFIO"));
   assert.ok(calls.every((url) => url.searchParams.get("application_id") === "app"));
-  assert.ok(calls.some((url) => url.searchParams.get("dag_id") === "alpha & beta"));
-  assert.ok(calls.some((url) => url.searchParams.get("task_id") === "alpha & beta"));
-  assert.equal(result.length, 2);
-  const ffio = result.find((row) => row.source === "FFIO");
-  assert.equal(ffio.task_id, "task-a");
-  assert.equal(adapters.toDag(ffio, 0).runId, "run-1");
-  assert.equal(adapters.toDag(ffio, 0).date, "");
+  assert.ok(calls.some((url) => url.searchParams.get("dag_pattern") === "alpha%"));
+  assert.ok(calls.some((url) => url.searchParams.get("dag_pattern") === "%"));
+  assert.ok(calls.some((url) => url.searchParams.get("task_id") === "alpha"));
+  assert.equal(result.length, 4);
+  const ffio = result.find((row) => row.source === "FFIO" && row.resultType === "dag");
+  assert.equal(ffio.run_id, "run-1");
+  const mapped = adapters.toDag(ffio, 0);
+  assert.equal(mapped.date, "2026-12-05T10:00:00Z");
+  assert.equal(mapped.criticality, "High");
+  assert.equal(mapped.dagTaskName, "N/A");
+  assert.equal(mapped.dagTaskStatus, "N/A");
+  const task = result.find((row) => row.resultType === "task" && row.task_id === "task-a");
+  assert.equal(task.run_id, "run-2");
+  const mappedTask = adapters.toDag(task, 1);
+  assert.equal(mappedTask.dagTaskName, "task-a");
+  assert.equal(mappedTask.dagTaskStatus, "Success");
+  assert.equal(mappedTask.date, "2026-12-05T12:01:00Z");
+  assert.equal(mappedTask.duration, "00:00:20");
+  assert.equal(mappedTask.dagStartTime, "2026-12-05T12:00:00Z");
+  assert.ok(result.some((row) => row.resultType === "task" && row.task_id === "task-b"));
+  const html = renderToStaticMarkup(React.createElement(
+    QueryClientProvider,
+    { client: new QueryClient() },
+    React.createElement(ResultsPanel, {
+      filteredData: [mapped, mappedTask],
+      selectedDag: null,
+      onSelectDag: () => {},
+      onCloseDrawer: () => {},
+    }),
+  ));
+  for (const label of ["DAG STATUS", "DAG NAME", "CRITICALITY", "TASK NAME",
+    "TASK STATUS", "BUSINESS UNIT", "START TIME", "DURATION"]) {
+    assert.ok(html.includes(label), `missing column ${label}`);
+  }
+  assert.match(html, /<button[^>]*>task-a<\/button>/);
+  assert.match(html, />Success<\/span>/);
+  assert.ok(html.includes("00:00:20"));
 });
 
 test("search follows full pages when the optional total count is absent", async () => {
@@ -77,7 +128,9 @@ test("search follows full pages when the optional total count is absent", async 
       })),
     });
   };
-  const result = await api.searchMetadata({ name: "", businessUnit: "", applicationId: "" });
+  const result = await api.searchMetadata({
+    name: "", businessUnit: "", applicationId: "", date: "2026-12-05",
+  });
   assert.deepEqual(pages, [1, 2]);
   assert.equal(result.length, 201);
 });
@@ -100,7 +153,9 @@ test("search displays run fields as blank for a DAG without runs", async () => {
     }],
     total_count: { total_records: 1 },
   });
-  const [item] = await api.searchMetadata({ name: "", businessUnit: "", applicationId: "" });
+  const [item] = await api.searchMetadata({
+    name: "", businessUnit: "", applicationId: "", date: "2026-12-05",
+  });
   const dag = adapters.toDag(item, 0);
   assert.equal(dag.name, "no-runs");
   assert.equal(dag.runId, "");
@@ -128,7 +183,9 @@ test("search reports incomplete pagination instead of returning partial results"
     total_count: { total_records: 1 },
   });
   await assert.rejects(
-    api.searchMetadata({ name: "", businessUnit: "FFIO", applicationId: "" }),
+    api.searchMetadata({
+      name: "", businessUnit: "FFIO", applicationId: "", date: "2026-12-05",
+    }),
     /incomplete page/,
   );
 });

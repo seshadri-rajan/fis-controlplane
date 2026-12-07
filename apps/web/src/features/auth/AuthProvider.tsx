@@ -1,14 +1,18 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { restoreSession, login as loginRequest, logout as logoutRequest } from "../../lib/api/client";
+import {
+  restoreSession, login as loginRequest, logout as logoutRequest, loginWithEntra,
+} from "../../lib/api/client";
 import type { AuthUser } from "../../lib/api/client";
 import { authEnabled } from "./authConfig";
 
 type AuthValue = {
   user: AuthUser | null;
   isLoading: boolean;
-  signIn: (userName: string, password: string) => Promise<void>;
+  error: string | null;
+  signInWithMicrosoft: () => Promise<void>;
+  signIn: (userName: string) => Promise<void>;
   signOut: () => Promise<void>;
   has: (role: string) => boolean;
 };
@@ -23,7 +27,7 @@ const AUTH_DISABLED_USER: AuthUser = {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const { data, isLoading: isSessionLoading } = useQuery({
+  const { data, error, isLoading: isSessionLoading } = useQuery({
     queryKey: ["me"],
     queryFn: restoreSession,
     enabled: authEnabled,
@@ -31,16 +35,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   const signIn = useMutation({
-    mutationFn: ({ userName, password }: { userName: string; password: string }) =>
-      loginRequest(userName, password),
-    onSuccess: (user) => queryClient.setQueryData(["me"], user),
+    mutationFn: (userName: string) => loginRequest(userName),
+    onSuccess: (user) => {
+      queryClient.clear();
+      queryClient.setQueryData(["me"], user);
+    },
+  });
+
+  const microsoftSignIn = useMutation({
+    mutationFn: loginWithEntra,
+    onSuccess: (user) => {
+      queryClient.clear();
+      queryClient.setQueryData(["me"], user);
+    },
   });
 
   const signOut = useMutation({
     mutationFn: logoutRequest,
     onSuccess: () => {
+      queryClient.clear();
       queryClient.setQueryData(["me"], null);
-      queryClient.removeQueries({ queryKey: ["calendars"] });
     },
   });
 
@@ -49,8 +63,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value: AuthValue = {
     user,
     isLoading: authEnabled ? isSessionLoading : false,
-    signIn: async (userName, password) => {
-      await signIn.mutateAsync({ userName, password });
+    error: error instanceof Error ? error.message : null,
+    signInWithMicrosoft: async () => { await microsoftSignIn.mutateAsync(); },
+    signIn: async (userName) => {
+      await signIn.mutateAsync(userName);
     },
     signOut: async () => {
       if (authEnabled) await signOut.mutateAsync();

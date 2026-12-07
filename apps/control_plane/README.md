@@ -1,7 +1,8 @@
 # control_plane
 
 Independent FastAPI backend for DAG and task metadata. The Calendar Service runs
-separately. Airflow listeners and the metadata database are not yet connected.
+separately. DAG search reads from the configured metadata database function; Airflow
+listeners and DAG/task detail queries are not yet connected.
 
 ## Run locally
 
@@ -39,8 +40,15 @@ Absent count fields are returned as `null`. The UI reports when only some tasks 
 For a DAG without a run, `run_id`, `state`, and `logical_date` are `null`; other run fields may
 also be `null`. DAG history includes the required spec-defined `criticality` string.
 Task details include their run history in the response. DAG details embed the available task list;
-the temporary UI shows that list only for its associated run. The temporary repository returns
-empty search results and `404` for detail lookups; it does not query an Airflow metadata database.
+the temporary UI shows that list only for its associated run. Detail lookups still return `404`.
+
+`GET /v1/dags` calls
+`CONTROL_PLANE_DB_SCHEMA.CONTROL_PLANE_DB_DAG_INFO_FUNCTION` (defaults to
+`controlplane.get_dag_info`) with `dag_pattern` and required `date` arguments. Configure
+`CONTROL_PLANE_DB_URL` for the metadata database. Function results are mapped to `DagRun`;
+`support_group` supplies the business unit, `severity` supplies criticality, and `business_date`
+supplies logical date. Task start, end, and derived duration are included for task search results.
+Search filters are applied to the returned rows before pagination.
 
 Metadata authentication is disabled by default for local development only. To validate access
 tokens, set `CONTROL_PLANE_AUTH_ENABLED=true`, `CONTROL_PLANE_OAUTH_ISSUER`,
@@ -80,9 +88,12 @@ The active read-only endpoints and temporary repository are in this application:
 
 ```
 src/control_plane/
-├── api/ui/         Metadata routes
-├── infra/          Metadata service and temporary repository
-└── config/         Control Plane settings
+├── api/
+│   ├── v1/         Versioned metadata routes
+│   ├── schemas/    API request and response models
+│   └── auth.py     Authentication and authorization
+├── config/         Control Plane settings
+└── infra/          Metadata service and temporary repository
 ```
 
 ## The decision required before live ingestion is built

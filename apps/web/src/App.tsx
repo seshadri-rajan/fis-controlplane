@@ -32,7 +32,7 @@ export default function App() {
             <Route path={HOME_PATH} element={<HomePage />} />
             <Route path={METADATA_PATH} element={<MetadataPage />} />
             <Route path={`${CALENDAR_PATH}/*`} element={<CalendarSection />} />
-            {/* Pre-prefix URLs, and the older /preview that the screenshots point at. */}
+            {/* Pre-prefix URLs and the older /preview route. */}
             <Route path="/calendars" element={<Navigate to={CALENDARS_PATH} replace />} />
             <Route path="/create" element={<Navigate to={CREATE_PATH} replace />} />
             <Route path="/preview" element={<Navigate to={CREATE_PATH} replace />} />
